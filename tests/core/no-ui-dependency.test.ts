@@ -60,6 +60,16 @@ it("embedded framework does not import application business modules", () => {
   }
 });
 
+it("Web server stays independent of TUI", () => {
+  for (const file of sources(path.resolve("src/web"))) {
+    if (file.includes(`${path.sep}client${path.sep}`)) continue;
+    const forbidden = imports(fs.readFileSync(file, "utf8")).filter((specifier) =>
+      /(?:^|\/)tui(?:\/|$)/.test(specifier),
+    );
+    expect(forbidden, file).toEqual([]);
+  }
+});
+
 it("application runtime stays independent of TUI and the TUI entry", () => {
   const file = path.resolve("src/application.ts");
   const forbidden = imports(fs.readFileSync(file, "utf8")).filter((specifier) =>

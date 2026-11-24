@@ -114,6 +114,15 @@ export default tseslint.config(
     },
   },
   {
+    files: ["src/web/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [{ group: ["**/tui/**"], message: "Web 服务端不得依赖 TUI。" }] },
+      ],
+    },
+  },
+  {
     files: ["src/application.ts"],
     rules: {
       "@typescript-eslint/no-restricted-imports": [
