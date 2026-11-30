@@ -1,1 +1,1 @@
-Run a Bash command in the workspace root and return its exit code, stdout, and stderr. Uses Git Bash on Windows and system Bash on Linux/WSL. Use non-interactive commands. Stdout and stderr are limited to 16000 and 4000 characters respectively, preserving the beginning and end of each stream.
+Run a Bash command and return its exit code, stdout, and stderr. Each call starts in the workspace root. {shellDescription} Use non-interactive commands. Stdout and stderr are limited to 16000 and 4000 characters respectively, preserving the beginning and end of each stream.
