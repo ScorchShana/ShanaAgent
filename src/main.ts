@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import { theme } from "./tui/theme.js";
-import { ProcessTerminal, TuiAltScreen, getKeybindings, getNativeClipboard, setImageTranscoder, type Terminal } from "./tui/framework/index.js";
+import {
+  ProcessTerminal,
+  TuiAltScreen,
+  getKeybindings,
+  getNativeClipboard,
+  setImageTranscoder,
+  type Terminal,
+} from "./tui/framework/index.js";
 import { pathToFileURL } from "node:url";
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -11,6 +18,7 @@ import { redactSecrets } from "./llm/model-config-store.js";
 import { TuiStore } from "./tui/store.js";
 import { TuiApp } from "./tui/app.js";
 import { onTranscodeReady, transcodeToPng } from "./tui/image-transcoder.js";
+import { WebServer } from "./web/server.js";
 
 export const App = TuiApp;
 
@@ -67,9 +75,21 @@ export function renderTui(store: TuiStore, options: { terminal?: Terminal } = {}
       offTranscodeReady();
       const failures: unknown[] = [];
       if (error !== undefined) failures.push(error);
-      try { await store.dispose(); } catch (failure) { failures.push(failure); }
-      try { app?.dispose(); } catch (failure) { failures.push(failure); }
-      try { tui.stop({ preserveScreen: true }); } catch (failure) { failures.push(failure); }
+      try {
+        await store.dispose();
+      } catch (failure) {
+        failures.push(failure);
+      }
+      try {
+        app?.dispose();
+      } catch (failure) {
+        failures.push(failure);
+      }
+      try {
+        tui.stop({ preserveScreen: true });
+      } catch (failure) {
+        failures.push(failure);
+      }
       if (failures.length === 1) rejectExit(failures[0]);
       else if (failures.length > 1) rejectExit(new AggregateError(failures, "Application shutdown failed"));
       else resolveExit();
@@ -88,7 +108,7 @@ export function renderTui(store: TuiStore, options: { terminal?: Terminal } = {}
 }
 
 export function bindExitSignals(
-  store: TuiStore,
+  store: Pick<TuiStore, "dispose">,
   onClosed: (signal: NodeJS.Signals, error?: unknown) => void,
   host: {
     on(event: NodeJS.Signals, listener: () => void): unknown;
@@ -169,31 +189,83 @@ export async function createApplication(result: BootstrapResult): Promise<TuiSto
   }
 }
 
+export type CliLaunch = { mode: "tui" } | { mode: "web"; port: number };
+
+export function parseCliLaunch(args: readonly string[]): CliLaunch {
+  if (args.length === 0) return { mode: "tui" };
+  if (args[0] !== "web") throw new Error("Usage: shana [web --port 7373]");
+  if (args.length === 1) return { mode: "web", port: 7373 };
+  if (args.length === 3 && args[1] === "--port" && /^\d+$/.test(args[2] ?? "")) {
+    const port = Number(args[2]);
+    if (Number.isInteger(port) && port >= 0 && port <= 65535) return { mode: "web", port };
+  }
+  throw new Error("Usage: shana [web --port 7373]");
+}
+
+export async function createWebApplication(result: BootstrapResult, port: number): Promise<WebServer> {
+  const runtime = await createAgentRuntime(result);
+  let server: WebServer | undefined;
+  try {
+    server = new WebServer(runtime, {
+      port,
+      workspacePath: result.workspace.path,
+      editMaxFileBytes: result.settings.editMaxFileBytes,
+    });
+    await server.start();
+    return server;
+  } catch (error) {
+    const failures: unknown[] = [error];
+    try {
+      await (server ? server.close() : runtime.controller.exit());
+    } catch (failure) {
+      failures.push(runtime.redact(failure instanceof Error ? failure.message : String(failure)));
+    }
+    if (failures.length === 1) throw error;
+    throw new AggregateError(failures, "Web application startup failed");
+  }
+}
+
 const entry = process.argv[1] ? realpathSync(process.argv[1]) : undefined;
 if (entry && import.meta.url === pathToFileURL(entry).href) {
   let store: TuiStore | undefined;
+  let server: WebServer | undefined;
   let result: BootstrapResult | undefined;
   try {
+    const launch = parseCliLaunch(process.argv.slice(2));
     result = bootstrap();
-    store = await createApplication(result);
-    let view: ReturnType<typeof renderTui> | undefined;
-    const unbind = bindExitSignals(store, (signal, error) => {
-      process.exitCode = error ? 1 : 128 + os.constants.signals[signal];
-      view?.unmount();
-    });
-    try {
-      view = renderTui(store);
-      await view.waitUntilExit();
-    } finally {
-      unbind();
+    if (launch.mode === "web") {
+      server = await createWebApplication(result, launch.port);
+      console.log(`ShanaAgent Web: ${server.url}`);
+      const unbind = bindExitSignals(server, (signal, error) => {
+        process.exitCode = error ? 1 : 128 + os.constants.signals[signal];
+      });
+      try {
+        await server.waitUntilClose();
+      } finally {
+        unbind();
+      }
+    } else {
+      store = await createApplication(result);
+      let view: ReturnType<typeof renderTui> | undefined;
+      const unbind = bindExitSignals(store, (signal, error) => {
+        process.exitCode = error ? 1 : 128 + os.constants.signals[signal];
+        view?.unmount();
+      });
+      try {
+        view = renderTui(store);
+        await view.waitUntilExit();
+      } finally {
+        unbind();
+      }
     }
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
-    console.error(store ? store.redact(text) : redactSecrets(text, result?.modelConfig.secrets ?? []));
+    const safe = store ? store.redact(text) : redactSecrets(text, result?.modelConfig.secrets ?? []);
+    console.error(server ? safe.replaceAll(server.token, "[redacted]") : safe);
     process.exitCode = 1;
   } finally {
     try {
-      await store?.dispose();
+      await (server ? server.close() : store?.dispose());
     } catch {
       console.error("Session 清理失败，可能仍有子进程运行。");
       process.exitCode = 1;

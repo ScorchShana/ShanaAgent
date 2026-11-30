@@ -1,4 +1,4 @@
-import { loadApprovalPreview } from "../../../src/tui/approval-preview.js";
+import { loadApprovalPreview } from "../../../src/tools/approval-preview.js";
 import fs from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { ApprovalPanel, approvalSummaryLines } from "../../../src/tui/components/ApprovalDialog.js";
@@ -42,7 +42,7 @@ it("reports preview read failure without inventing an empty file, and preserves 
     const panel = new ApprovalPanel(approval, store, defaultSelectListTheme, changed);
     panel.handleInput(" ");
     const frame = panel.render(80).join("\n");
-    expect(await loadApprovalPreview(approval, store.settings)).toEqual({status:"unavailable"});
+    expect(await loadApprovalPreview(approval, store.settings)).toEqual({ status: "unavailable", reason: "无法读取目标文件" });
     expect(frame).not.toContain("预览不可用");
     expect(frame).not.toContain("+ new");
     for (const label of ["允许一次", "本会话允许", "拒绝"]) expect(frame).toContain(label);

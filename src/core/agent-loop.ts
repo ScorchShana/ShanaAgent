@@ -677,7 +677,7 @@ export async function createAgentSession(options: AgentSessionOptions): Promise<
                       content: "Error: Response truncated. Not executed. Generate the call again.",
                     };
             } else {
-              handle.notifyToolStarted(call.id, call.name);
+              handle.notifyToolStarted(call.id, call.name, assistant.recordSeq);
               result = await executor.execute(call, { signal });
             }
             if (result.termination && result.termination.kill !== "terminated") shellBlocked = true;

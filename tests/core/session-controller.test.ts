@@ -29,6 +29,7 @@ function makeController(
     compactor?: ConstructorParameters<typeof SessionController>[0]["compactor"];
     commands?: ConstructorParameters<typeof SessionController>[0]["commands"];
     skillsRoot?: string;
+    now?: () => number;
   } = {},
 ) {
   const events: BusEvent[] = [];
@@ -38,6 +39,7 @@ function makeController(
     compactor: extras.compactor,
     commands: extras.commands,
     skillsRoot: extras.skillsRoot,
+    now: extras.now,
   });
   controller.eventBus.subscribe((event) => events.push(event));
   const snapshots = controller.getSnapshot.bind(controller);
@@ -216,10 +218,7 @@ describe("T10 手动压缩（§14.8 Controller 侧）", () => {
       compactor: { execute: () => Promise.resolve(outcome) },
     });
     await expect(controller.compact()).resolves.toEqual(outcome);
-    expect(events).toEqual([
-      { type: "compaction.started" },
-      { type: "compaction.finished", status },
-    ]);
+    expect(events).toEqual([{ type: "compaction.started" }, { type: "compaction.finished", status }]);
   });
 
   it("失败：finished 携带错误、Promise 拒绝、回到 idle", async () => {
@@ -276,8 +275,10 @@ describe("V4 快照/订阅无竞态", () => {
     const driver: AgentLoopDriver = {
       execute: async (handle) => {
         handle.reportPhase("streaming");
+        handle.beginAttempt(1, 1);
         handle.streamText("answer");
-        handle.notifyToolStarted("t1", "read");
+        handle.finishAttempt("completed");
+        handle.notifyToolStarted("t1", "read", 3);
         await handle.notifyToolCompleted("t1");
         return { outcome: "completed" };
       },
@@ -303,13 +304,21 @@ describe("V4 快照/订阅无竞态", () => {
     expect(formalTypes.map((e) => e.type)).toEqual([
       "run.started",
       "run.state_changed",
+      "run.state_changed",
+      "run.state_changed",
       "tool.started",
       "tool.completed",
       "run.state_changed",
       "run.finished",
     ]);
     const deltas = seen.filter((e) => e.type === "llm.text.delta");
-    expect(deltas.map((e) => (e as { delta: string }).delta)).toEqual(["answer"]);
+    expect(deltas).toMatchObject([{ runId: expect.any(String), turn: 1, attempt: 1, delta: "answer" }]);
+    expect(seen.filter((e) => e.type === "llm.attempt.finished")).toMatchObject([
+      { turn: 1, attempt: 1, status: "completed" },
+    ]);
+    expect(seen.findIndex((e) => e.type === "llm.text.delta")).toBeLessThan(
+      seen.findIndex((e) => e.type === "llm.attempt.finished"),
+    );
     expect(seen.filter((e) => e.type === "tool.completed")).toHaveLength(1);
     unsubscribe();
     expect(seen.every((e, i) => seen.indexOf(e) === i)).toBe(true);
@@ -611,7 +620,7 @@ describe("V8 事件边界", () => {
     };
     const driver: AgentLoopDriver = {
       execute: async (handle) => {
-        handle.notifyToolStarted("t1", "read");
+        handle.notifyToolStarted("t1", "read", 3);
         await handle.notifyToolCompleted("t1");
         return { outcome: "completed" };
       },
@@ -646,6 +655,7 @@ describe("V8 事件边界", () => {
   it("流式 delta 合并且不影响权威快照文本", async () => {
     const driver: AgentLoopDriver = {
       execute: async (handle) => {
+        handle.beginAttempt(1, 1);
         handle.streamText("a");
         handle.streamText("b");
         handle.streamText("c");
@@ -1030,11 +1040,11 @@ describe("bash 实时输出流", () => {
     const driver: AgentLoopDriver = {
       execute: async (handle) => {
         handleRef = handle;
-        handle.notifyToolStarted("t1", "bash");
+        handle.notifyToolStarted("t1", "bash", 3);
         return gate.promise;
       },
     };
-    const { controller, events, snapshots } = makeController(driver);
+    const { controller, events, snapshots } = makeController(driver, { now: () => 0 });
     const run = controller.submitPrompt("task");
     await nextTick();
     const handle = handleRef!;
@@ -1058,7 +1068,7 @@ describe("bash 实时输出流", () => {
     const driver: AgentLoopDriver = {
       execute: async (handle) => {
         handleRef = handle;
-        handle.notifyToolStarted("t1", "bash");
+        handle.notifyToolStarted("t1", "bash", 3);
         await gate.promise;
         return { outcome: "cancelled" };
       },

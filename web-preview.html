@@ -1,0 +1,2840 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>ShanaAgent · Web 界面预览</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0d1118;
+        --sidebar: #111720;
+        --panel: #151c27;
+        --panel-raised: #1a2230;
+        --panel-soft: #121924;
+        --border: #263143;
+        --border-soft: #202a39;
+        --text: #e6ebf3;
+        --muted: #8d9aae;
+        --faint: #657287;
+        --blue: #82aaff;
+        --blue-strong: #6d9cf8;
+        --cyan: #89dceb;
+        --green: #8ccf9b;
+        --amber: #e6c07b;
+        --red: #f08080;
+        --shadow: 0 18px 60px rgb(0 0 0 / 32%);
+        --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        --mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        font-size: 14px;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      button,
+      textarea,
+      input {
+        font: inherit;
+      }
+
+      button {
+        color: inherit;
+      }
+
+      button,
+      [role="button"] {
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      button:focus-visible,
+      textarea:focus-visible,
+      input:focus-visible,
+      [tabindex]:focus-visible {
+        outline: 2px solid var(--blue);
+        outline-offset: 2px;
+      }
+
+      button:disabled {
+        cursor: not-allowed;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      .icon {
+        width: 18px;
+        height: 18px;
+        flex: 0 0 auto;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .app {
+        display: grid;
+        grid-template-columns: 264px minmax(0, 1fr);
+        width: 100%;
+        height: 100dvh;
+        background: radial-gradient(circle at 78% -20%, rgb(74 112 176 / 11%), transparent 38%), var(--bg);
+      }
+
+      .sidebar {
+        position: relative;
+        z-index: 30;
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        border-right: 1px solid var(--border-soft);
+        background: var(--sidebar);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        height: 72px;
+        padding: 0 20px;
+      }
+
+      .brand-mark {
+        display: grid;
+        width: 34px;
+        height: 34px;
+        place-items: center;
+        border: 1px solid rgb(130 170 255 / 36%);
+        border-radius: 10px;
+        background: linear-gradient(145deg, #223452, #172238);
+        color: var(--blue);
+        box-shadow: inset 0 1px rgb(255 255 255 / 5%);
+      }
+
+      .brand-mark .icon {
+        width: 21px;
+        height: 21px;
+      }
+
+      .brand-name {
+        min-width: 0;
+        font-size: 15px;
+        font-weight: 650;
+        letter-spacing: 0.01em;
+      }
+
+      .preview-label {
+        margin-left: auto;
+        padding: 3px 6px;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 9px;
+        letter-spacing: 0.08em;
+      }
+
+      .workspace {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 2px 14px 16px;
+        padding: 11px 12px;
+        border: 1px solid var(--border-soft);
+        border-radius: 10px;
+        background: rgb(255 255 255 / 1.5%);
+      }
+
+      .workspace-icon {
+        display: grid;
+        width: 30px;
+        height: 30px;
+        flex: 0 0 auto;
+        place-items: center;
+        border-radius: 7px;
+        background: #1b2637;
+        color: var(--blue);
+      }
+
+      .workspace-copy {
+        min-width: 0;
+      }
+
+      .workspace-name {
+        overflow: hidden;
+        font-size: 12px;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .workspace-path {
+        overflow: hidden;
+        margin-top: 3px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .live-dot {
+        width: 7px;
+        height: 7px;
+        flex: 0 0 auto;
+        border-radius: 50%;
+        background: var(--green);
+        box-shadow: 0 0 0 3px rgb(140 207 155 / 9%);
+      }
+
+      .workspace .live-dot {
+        margin-left: auto;
+      }
+
+      .new-session {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 38px;
+        margin: 0 14px 14px;
+        border: 1px solid rgb(130 170 255 / 32%);
+        border-radius: 9px;
+        background: rgb(130 170 255 / 9%);
+        color: #b8cdfd;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: 160ms ease;
+      }
+
+      .new-session:hover {
+        border-color: rgb(130 170 255 / 55%);
+        background: rgb(130 170 255 / 15%);
+      }
+
+      .new-session .icon {
+        width: 16px;
+        height: 16px;
+      }
+
+      .session-search {
+        position: relative;
+        margin: 0 14px 15px;
+      }
+
+      .session-search .icon {
+        position: absolute;
+        top: 10px;
+        left: 11px;
+        width: 15px;
+        height: 15px;
+        color: var(--faint);
+      }
+
+      .session-search input {
+        width: 100%;
+        height: 35px;
+        padding: 0 10px 0 34px;
+        border: 1px solid var(--border-soft);
+        border-radius: 8px;
+        outline: none;
+        background: #0e141d;
+        color: var(--text);
+        font-size: 12px;
+      }
+
+      .session-search input::placeholder {
+        color: var(--faint);
+      }
+
+      .session-list {
+        min-height: 0;
+        flex: 1;
+        overflow-y: auto;
+        padding: 0 9px 16px;
+        scrollbar-width: thin;
+        scrollbar-color: #303b4d transparent;
+      }
+
+      .session-group {
+        margin: 16px 7px 7px;
+        color: var(--faint);
+        font-size: 10px;
+        font-weight: 650;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+      }
+
+      .session-item {
+        position: relative;
+        display: block;
+        width: 100%;
+        margin: 2px 0;
+        padding: 11px 12px;
+        border: 1px solid transparent;
+        border-radius: 9px;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+        transition: 150ms ease;
+      }
+
+      .session-item:hover {
+        background: rgb(255 255 255 / 3%);
+      }
+
+      .session-item.active {
+        border-color: rgb(130 170 255 / 13%);
+        background: linear-gradient(90deg, rgb(130 170 255 / 11%), rgb(130 170 255 / 4%));
+      }
+
+      .session-item.active::before {
+        position: absolute;
+        top: 13px;
+        bottom: 13px;
+        left: -1px;
+        width: 2px;
+        border-radius: 2px;
+        background: var(--blue);
+        content: "";
+      }
+
+      .session-title-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .session-title {
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+        color: #d6deeb;
+        font-size: 12px;
+        font-weight: 550;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .session-item.active .session-title {
+        color: #eef3ff;
+      }
+
+      .session-time {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+
+      .session-preview {
+        overflow: hidden;
+        margin-top: 6px;
+        color: var(--faint);
+        font-size: 11px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .sidebar-footer {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 61px;
+        padding: 12px 17px;
+        border-top: 1px solid var(--border-soft);
+      }
+
+      .avatar {
+        display: grid;
+        width: 29px;
+        height: 29px;
+        flex: 0 0 auto;
+        place-items: center;
+        border: 1px solid #344158;
+        border-radius: 9px;
+        background: #202b3d;
+        color: #c4d3ef;
+        font-size: 11px;
+        font-weight: 650;
+      }
+
+      .device-copy {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .device-name {
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      .device-state {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 3px;
+        color: var(--faint);
+        font-size: 10px;
+      }
+
+      .device-state .live-dot {
+        width: 5px;
+        height: 5px;
+        box-shadow: none;
+      }
+
+      .icon-button {
+        display: inline-grid;
+        width: 34px;
+        height: 34px;
+        flex: 0 0 auto;
+        place-items: center;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+        transition: 150ms ease;
+      }
+
+      .icon-button:hover {
+        border-color: var(--border);
+        background: rgb(255 255 255 / 3%);
+        color: var(--text);
+      }
+
+      .main {
+        display: flex;
+        min-width: 0;
+        min-height: 0;
+        flex-direction: column;
+      }
+
+      .topbar {
+        position: relative;
+        z-index: 20;
+        display: flex;
+        min-height: 72px;
+        align-items: center;
+        gap: 14px;
+        padding: 0 27px;
+        border-bottom: 1px solid var(--border-soft);
+        background: rgb(13 17 24 / 88%);
+        backdrop-filter: blur(14px);
+      }
+
+      .mobile-menu {
+        display: none;
+      }
+
+      .conversation-heading {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .heading-row {
+        display: flex;
+        min-width: 0;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .conversation-title {
+        overflow: hidden;
+        margin: 0;
+        font-size: 14px;
+        font-weight: 620;
+        letter-spacing: 0.01em;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 8px;
+        border: 1px solid rgb(140 207 155 / 18%);
+        border-radius: 999px;
+        background: rgb(140 207 155 / 6%);
+        color: var(--green);
+        font-size: 10px;
+      }
+
+      .status-pill::before {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: currentColor;
+        content: "";
+      }
+
+      .status-pill.waiting {
+        border-color: rgb(230 192 123 / 20%);
+        background: rgb(230 192 123 / 7%);
+        color: var(--amber);
+      }
+
+      .status-pill.running {
+        border-color: rgb(137 220 235 / 20%);
+        background: rgb(137 220 235 / 7%);
+        color: var(--cyan);
+      }
+
+      .status-pill.running::before {
+        animation: pulse 1.4s ease-in-out infinite;
+      }
+
+      .conversation-subtitle {
+        margin-top: 5px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10px;
+      }
+
+      .topbar-actions {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .model-button,
+      .mode-button {
+        display: inline-flex;
+        height: 33px;
+        align-items: center;
+        gap: 7px;
+        padding: 0 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: #141b26;
+        color: #cbd5e5;
+        font-size: 11px;
+        cursor: pointer;
+      }
+
+      .model-button:hover,
+      .mode-button:hover {
+        border-color: #3a4860;
+        background: #192231;
+      }
+
+      .model-button .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--blue);
+      }
+
+      .mode-button {
+        color: var(--amber);
+        font-family: var(--mono);
+        font-size: 10px;
+        text-transform: uppercase;
+      }
+
+      .mode-button[data-mode="auto"] {
+        color: var(--cyan);
+      }
+
+      .mode-button[data-mode="full"] {
+        border-color: rgb(240 128 128 / 25%);
+        color: var(--red);
+      }
+
+      .popover {
+        position: absolute;
+        z-index: 60;
+        min-width: 210px;
+        padding: 6px;
+        border: 1px solid #334057;
+        border-radius: 11px;
+        background: #171f2c;
+        box-shadow: var(--shadow);
+      }
+
+      .model-popover {
+        top: 60px;
+        right: 104px;
+      }
+
+      .popover-label {
+        padding: 7px 9px 6px;
+        color: var(--faint);
+        font-size: 10px;
+        letter-spacing: 0.06em;
+      }
+
+      .popover-item {
+        display: flex;
+        width: 100%;
+        align-items: center;
+        gap: 9px;
+        padding: 9px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: #d4ddea;
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .popover-item:hover {
+        background: rgb(130 170 255 / 8%);
+      }
+
+      .popover-item .icon {
+        width: 15px;
+        height: 15px;
+        color: var(--blue);
+      }
+
+      .conversation {
+        min-height: 0;
+        flex: 1;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 28px clamp(20px, 4.2vw, 64px) 36px;
+        scrollbar-width: thin;
+        scrollbar-color: #303b4d transparent;
+      }
+
+      .conversation-inner {
+        width: min(100%, 880px);
+        margin: 0 auto;
+      }
+
+      .date-divider {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin: 1px 0 27px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10px;
+      }
+
+      .date-divider::before,
+      .date-divider::after {
+        height: 1px;
+        flex: 1;
+        background: linear-gradient(90deg, transparent, var(--border-soft));
+        content: "";
+      }
+
+      .date-divider::after {
+        background: linear-gradient(90deg, var(--border-soft), transparent);
+      }
+
+      .message {
+        display: flex;
+        gap: 12px;
+        margin-bottom: 26px;
+      }
+
+      .message-avatar {
+        display: grid;
+        width: 30px;
+        height: 30px;
+        flex: 0 0 auto;
+        place-items: center;
+        margin-top: 1px;
+        border: 1px solid rgb(130 170 255 / 25%);
+        border-radius: 9px;
+        background: #1a2740;
+        color: var(--blue);
+      }
+
+      .message-avatar .icon {
+        width: 17px;
+        height: 17px;
+      }
+
+      .message-body {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .message-meta {
+        display: flex;
+        align-items: baseline;
+        gap: 9px;
+        min-height: 25px;
+        margin-bottom: 7px;
+      }
+
+      .message-author {
+        color: #e1e7f1;
+        font-size: 12px;
+        font-weight: 650;
+      }
+
+      .message-model,
+      .message-time {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+
+      .message-text {
+        color: #cfd8e6;
+        font-size: 13px;
+        line-height: 1.8;
+        overflow-wrap: anywhere;
+      }
+
+      .message-text p {
+        margin: 0 0 12px;
+      }
+
+      .message-text p:last-child {
+        margin-bottom: 0;
+      }
+
+      .message-text strong {
+        color: #edf2fa;
+        font-weight: 650;
+      }
+
+      .message-text code {
+        padding: 2px 5px;
+        border: 1px solid #2b374a;
+        border-radius: 5px;
+        background: #151e2b;
+        color: var(--cyan);
+        font-family: var(--mono);
+        font-size: 0.9em;
+      }
+
+      .message-text h3 {
+        margin: 20px 0 9px;
+        color: #edf2fa;
+        font-size: 13px;
+        font-weight: 650;
+      }
+
+      .message-text ol,
+      .message-text ul {
+        margin: 8px 0 14px;
+        padding-left: 22px;
+      }
+
+      .message-text li {
+        margin: 5px 0;
+        padding-left: 3px;
+      }
+
+      .message-text li::marker {
+        color: var(--blue);
+        font-family: var(--mono);
+      }
+
+      .user-message {
+        display: flex;
+        justify-content: flex-end;
+        margin: 2px 0 28px;
+      }
+
+      .user-message > div {
+        min-width: 0;
+        max-width: min(72%, 560px);
+      }
+
+      .user-bubble {
+        padding: 11px 15px;
+        border: 1px solid rgb(130 170 255 / 14%);
+        border-radius: 12px 12px 3px 12px;
+        background: linear-gradient(145deg, #1d2a3e, #192434);
+        color: #dbe4f1;
+        font-size: 12px;
+        line-height: 1.7;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        box-shadow: 0 5px 18px rgb(0 0 0 / 8%);
+      }
+
+      .user-label {
+        display: flex;
+        justify-content: flex-end;
+        gap: 5px;
+        margin-bottom: 6px;
+        color: var(--faint);
+        font-size: 9px;
+        line-height: 1.4;
+      }
+
+      .tool-stack {
+        display: grid;
+        gap: 8px;
+        margin: 15px 0;
+      }
+
+      .tool-card {
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--panel-soft);
+      }
+
+      .tool-header {
+        display: flex;
+        width: 100%;
+        min-height: 43px;
+        align-items: center;
+        gap: 9px;
+        padding: 0 12px;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .tool-header:hover {
+        background: rgb(255 255 255 / 2%);
+      }
+
+      .tool-icon {
+        display: grid;
+        width: 24px;
+        height: 24px;
+        flex: 0 0 auto;
+        place-items: center;
+        border-radius: 6px;
+        background: #1c2839;
+        color: var(--blue);
+      }
+
+      .tool-icon .icon {
+        width: 14px;
+        height: 14px;
+      }
+
+      .tool-name {
+        color: #d7e0ee;
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      .tool-target {
+        min-width: 0;
+        overflow: hidden;
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 10px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .tool-status {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 5px;
+        margin-left: auto;
+        color: var(--green);
+        font-size: 10px;
+      }
+
+      .tool-status .icon {
+        width: 13px;
+        height: 13px;
+      }
+
+      .tool-chevron {
+        width: 14px;
+        height: 14px;
+        color: var(--faint);
+        transition: transform 150ms ease;
+      }
+
+      .tool-card.expanded .tool-chevron {
+        transform: rotate(180deg);
+      }
+
+      .tool-detail {
+        padding: 0 13px 13px 45px;
+      }
+
+      .tool-detail pre {
+        overflow-x: auto;
+        margin: 0;
+        padding: 11px 12px;
+        border: 1px solid var(--border-soft);
+        border-radius: 7px;
+        background: #0d141e;
+        color: #aebbd0;
+        font-family: var(--mono);
+        font-size: 10px;
+        line-height: 1.7;
+      }
+
+      .code-block {
+        overflow: hidden;
+        margin: 14px 0;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: #0e151f;
+      }
+
+      .code-header {
+        display: flex;
+        height: 35px;
+        align-items: center;
+        gap: 8px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--border-soft);
+        background: #141c28;
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 10px;
+      }
+
+      .code-language {
+        color: var(--cyan);
+      }
+
+      .copy-button {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        margin-left: auto;
+        padding: 4px 6px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--faint);
+        font-size: 9px;
+        cursor: pointer;
+      }
+
+      .copy-button:hover {
+        background: rgb(255 255 255 / 4%);
+        color: var(--text);
+      }
+
+      .copy-button .icon {
+        width: 12px;
+        height: 12px;
+      }
+
+      .code-block pre {
+        overflow-x: auto;
+        margin: 0;
+        padding: 14px 15px;
+        color: #cbd6e8;
+        font-family: var(--mono);
+        font-size: 11px;
+        line-height: 1.75;
+        tab-size: 2;
+      }
+
+      .syntax-keyword {
+        color: var(--blue);
+      }
+
+      .syntax-string {
+        color: var(--green);
+      }
+
+      .syntax-comment {
+        color: var(--faint);
+      }
+
+      .syntax-number {
+        color: var(--amber);
+      }
+
+      .approval-card {
+        overflow: hidden;
+        margin: 18px 0 24px;
+        border: 1px solid rgb(230 192 123 / 30%);
+        border-radius: 12px;
+        background: linear-gradient(180deg, rgb(230 192 123 / 5%), transparent 42%), #141a23;
+        box-shadow: 0 12px 35px rgb(0 0 0 / 12%);
+      }
+
+      .approval-heading {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 15px;
+        border-bottom: 1px solid rgb(230 192 123 / 12%);
+      }
+
+      .approval-symbol {
+        display: grid;
+        width: 29px;
+        height: 29px;
+        flex: 0 0 auto;
+        place-items: center;
+        border: 1px solid rgb(230 192 123 / 20%);
+        border-radius: 8px;
+        background: rgb(230 192 123 / 8%);
+        color: var(--amber);
+      }
+
+      .approval-symbol .icon {
+        width: 16px;
+        height: 16px;
+      }
+
+      .approval-title {
+        font-size: 12px;
+        font-weight: 650;
+      }
+
+      .approval-subtitle {
+        margin-top: 3px;
+        color: var(--muted);
+        font-size: 10px;
+      }
+
+      .approval-wait {
+        margin-left: auto;
+        color: var(--amber);
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+
+      .approval-path {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 15px 8px;
+        color: #b7c3d5;
+        font-family: var(--mono);
+        font-size: 10px;
+      }
+
+      .approval-path .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--faint);
+      }
+
+      .diff {
+        margin: 3px 15px 14px;
+        overflow: hidden;
+        border: 1px solid #2a3342;
+        border-radius: 8px;
+        background: #0e141d;
+        font-family: var(--mono);
+        font-size: 10px;
+        line-height: 1.7;
+      }
+
+      .diff-line {
+        display: grid;
+        grid-template-columns: 34px minmax(0, 1fr);
+        min-height: 24px;
+        padding-right: 12px;
+        white-space: pre;
+      }
+
+      .diff-line .line-number {
+        padding-right: 9px;
+        color: #526078;
+        text-align: right;
+        user-select: none;
+      }
+
+      .diff-line.add {
+        background: rgb(140 207 155 / 8%);
+        color: #b8ddc1;
+      }
+
+      .diff-line.remove {
+        background: rgb(240 128 128 / 8%);
+        color: #ddb1b1;
+      }
+
+      .diff-line.context {
+        color: #8e9cb2;
+      }
+
+      .approval-scope {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0 15px 13px;
+        color: var(--faint);
+        font-size: 10px;
+      }
+
+      .approval-scope .icon {
+        width: 13px;
+        height: 13px;
+      }
+
+      .approval-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 12px 15px;
+        border-top: 1px solid var(--border-soft);
+        background: rgb(0 0 0 / 8%);
+      }
+
+      .button {
+        display: inline-flex;
+        min-height: 33px;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 0 12px;
+        border: 1px solid #344157;
+        border-radius: 7px;
+        background: #1b2432;
+        color: #cbd5e4;
+        font-size: 11px;
+        font-weight: 550;
+        cursor: pointer;
+        transition: 140ms ease;
+      }
+
+      .button:hover {
+        border-color: #4b5c77;
+        background: #222e40;
+      }
+
+      .button.primary {
+        border-color: #789fee;
+        background: #7298ed;
+        color: #0e1830;
+        font-weight: 650;
+      }
+
+      .button.primary:hover {
+        background: #86a9f4;
+      }
+
+      .button.danger {
+        border-color: rgb(240 128 128 / 20%);
+        color: #dca3a3;
+      }
+
+      .button .icon {
+        width: 14px;
+        height: 14px;
+      }
+
+      .approval-result {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 15px;
+        border-top: 1px solid var(--border-soft);
+        color: var(--green);
+        font-size: 11px;
+      }
+
+      .approval-result.denied,
+      .approval-result.cancelled {
+        color: var(--red);
+      }
+
+      .approval-card.resolved {
+        border-color: rgb(140 207 155 / 22%);
+      }
+
+      .approval-card.resolved .approval-symbol,
+      .approval-card.resolved .approval-wait {
+        color: var(--green);
+      }
+
+      .approval-card.denied,
+      .approval-card.cancelled {
+        border-color: rgb(240 128 128 / 22%);
+      }
+
+      .approval-card.denied .approval-symbol,
+      .approval-card.denied .approval-wait,
+      .approval-card.cancelled .approval-symbol,
+      .approval-card.cancelled .approval-wait {
+        color: var(--red);
+      }
+
+      .streaming-caret {
+        display: inline-block;
+        width: 6px;
+        height: 14px;
+        margin-left: 3px;
+        border-radius: 1px;
+        background: var(--blue);
+        vertical-align: -2px;
+        animation: pulse 1s steps(2) infinite;
+      }
+
+      .empty-state {
+        display: grid;
+        min-height: 100%;
+        place-items: center;
+        padding: 36px 0;
+        text-align: center;
+      }
+
+      .empty-mark {
+        display: grid;
+        width: 54px;
+        height: 54px;
+        margin: 0 auto 18px;
+        place-items: center;
+        border: 1px solid rgb(130 170 255 / 25%);
+        border-radius: 16px;
+        background: #1a2740;
+        color: var(--blue);
+      }
+
+      .empty-mark .icon {
+        width: 27px;
+        height: 27px;
+      }
+
+      .empty-state h2 {
+        margin: 0 0 9px;
+        font-size: 18px;
+        font-weight: 620;
+      }
+
+      .empty-state p {
+        max-width: 400px;
+        margin: 0 auto 22px;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.8;
+      }
+
+      .prompt-suggestions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+      }
+
+      .suggestion {
+        padding: 8px 11px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: #141c27;
+        color: #b9c6d9;
+        font-size: 11px;
+        cursor: pointer;
+      }
+
+      .suggestion:hover {
+        border-color: rgb(130 170 255 / 40%);
+        color: #e3ebfa;
+      }
+
+      .composer-shell {
+        position: relative;
+        z-index: 15;
+        flex: 0 0 auto;
+        padding: 0 clamp(20px, 4.2vw, 64px) 17px;
+        background: linear-gradient(180deg, transparent, var(--bg) 22%);
+      }
+
+      .composer-wrap {
+        width: min(100%, 880px);
+        margin: 0 auto;
+      }
+
+      .composer {
+        overflow: hidden;
+        border: 1px solid #34425a;
+        border-radius: 13px;
+        background: #151d29;
+        box-shadow:
+          0 12px 35px rgb(0 0 0 / 17%),
+          inset 0 1px rgb(255 255 255 / 2%);
+        transition:
+          border-color 150ms ease,
+          box-shadow 150ms ease;
+      }
+
+      .composer:focus-within {
+        border-color: rgb(130 170 255 / 65%);
+        box-shadow:
+          0 0 0 3px rgb(130 170 255 / 7%),
+          0 12px 35px rgb(0 0 0 / 17%);
+      }
+
+      .composer textarea {
+        display: block;
+        width: 100%;
+        min-height: 58px;
+        max-height: 170px;
+        resize: none;
+        padding: 15px 16px 9px;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: var(--text);
+        font-size: 13px;
+        line-height: 1.65;
+        scrollbar-width: thin;
+      }
+
+      .composer textarea::placeholder {
+        color: #718096;
+      }
+
+      .composer-toolbar {
+        display: flex;
+        min-height: 43px;
+        align-items: center;
+        gap: 7px;
+        padding: 0 9px 8px 11px;
+      }
+
+      .command-trigger {
+        display: inline-flex;
+        height: 27px;
+        align-items: center;
+        gap: 6px;
+        padding: 0 8px;
+        border: 1px solid #2c394e;
+        border-radius: 6px;
+        background: #111925;
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 10px;
+        cursor: pointer;
+      }
+
+      .command-trigger:hover {
+        border-color: #415371;
+        color: var(--text);
+      }
+
+      .command-trigger .icon {
+        width: 13px;
+        height: 13px;
+      }
+
+      .composer-hint {
+        margin-left: auto;
+        color: var(--faint);
+        font-size: 9px;
+      }
+
+      .composer-hint kbd {
+        padding: 2px 4px;
+        border: 1px solid #2d394c;
+        border-radius: 4px;
+        background: #111823;
+        color: #8d9cb3;
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+
+      .send-button {
+        display: grid;
+        width: 31px;
+        height: 31px;
+        flex: 0 0 auto;
+        place-items: center;
+        border: 1px solid #83a7f5;
+        border-radius: 8px;
+        background: #789eed;
+        color: #101a2d;
+        cursor: pointer;
+        transition: 140ms ease;
+      }
+
+      .send-button:hover:not(:disabled) {
+        background: #8aacf5;
+        transform: translateY(-1px);
+      }
+
+      .send-button:disabled {
+        border-color: #303c50;
+        background: #263247;
+        color: #69778d;
+      }
+
+      .send-button.running {
+        border-color: rgb(240 128 128 / 45%);
+        background: rgb(240 128 128 / 13%);
+        color: var(--red);
+      }
+
+      .send-button .icon {
+        width: 16px;
+        height: 16px;
+      }
+
+      .statusbar {
+        display: flex;
+        width: min(100%, 880px);
+        align-items: center;
+        gap: 13px;
+        margin: 9px auto 0;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+
+      .statusbar span {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .statusbar .icon {
+        width: 11px;
+        height: 11px;
+      }
+
+      .preview-note {
+        margin-left: auto;
+        color: #65738a;
+        font-family: var(--sans);
+      }
+
+      .command-menu {
+        position: absolute;
+        right: clamp(20px, 4.2vw, 64px);
+        bottom: calc(100% - 2px);
+        left: clamp(20px, 4.2vw, 64px);
+        max-width: 880px;
+        max-height: 310px;
+        margin: 0 auto;
+        overflow-y: auto;
+        padding: 7px;
+        border: 1px solid #35445d;
+        border-radius: 12px;
+        background: #171f2c;
+        box-shadow: var(--shadow);
+      }
+
+      .command-menu-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 7px 9px 9px;
+        color: var(--faint);
+        font-size: 10px;
+      }
+
+      .command-option {
+        display: flex;
+        width: 100%;
+        align-items: center;
+        gap: 11px;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .command-option:hover,
+      .command-option.selected {
+        background: rgb(130 170 255 / 9%);
+      }
+
+      .command-option-name {
+        min-width: 118px;
+        color: #cfdbef;
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+
+      .command-option-description {
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .command-option kbd {
+        margin-left: auto;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+
+      .details-panel {
+        position: fixed;
+        z-index: 80;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(310px, 90vw);
+        overflow-y: auto;
+        border-left: 1px solid #334057;
+        background: #121924;
+        box-shadow: -24px 0 70px rgb(0 0 0 / 30%);
+        transform: translateX(102%);
+        transition: transform 190ms ease;
+      }
+
+      .details-panel.open {
+        transform: translateX(0);
+      }
+
+      .details-header {
+        display: flex;
+        height: 72px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 19px;
+        border-bottom: 1px solid var(--border-soft);
+      }
+
+      .details-header h2 {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 620;
+      }
+
+      .details-section {
+        padding: 20px;
+        border-bottom: 1px solid var(--border-soft);
+      }
+
+      .details-label {
+        margin-bottom: 13px;
+        color: var(--faint);
+        font-size: 10px;
+        font-weight: 650;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .metric-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 12px 0;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .metric-value {
+        color: #dbe4f2;
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+
+      .metric-bar {
+        height: 5px;
+        overflow: hidden;
+        margin: 8px 0 16px;
+        border-radius: 99px;
+        background: #222d3e;
+      }
+
+      .metric-bar span {
+        display: block;
+        width: 38%;
+        height: 100%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, #6f98ef, #89dceb);
+      }
+
+      .run-step {
+        display: flex;
+        gap: 10px;
+        padding: 8px 0;
+        color: #bdc9da;
+        font-size: 11px;
+      }
+
+      .step-dot {
+        display: grid;
+        width: 18px;
+        height: 18px;
+        flex: 0 0 auto;
+        place-items: center;
+        border: 1px solid #35455c;
+        border-radius: 50%;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+
+      .step-dot.done {
+        border-color: rgb(140 207 155 / 25%);
+        background: rgb(140 207 155 / 8%);
+        color: var(--green);
+      }
+
+      .step-dot.current {
+        border-color: rgb(230 192 123 / 35%);
+        background: rgb(230 192 123 / 8%);
+        color: var(--amber);
+      }
+
+      .info-box {
+        padding: 11px 12px;
+        border: 1px solid rgb(130 170 255 / 14%);
+        border-radius: 8px;
+        background: rgb(130 170 255 / 5%);
+        color: var(--muted);
+        font-size: 10px;
+        line-height: 1.75;
+      }
+
+      .info-box strong {
+        color: #c7d7f3;
+        font-weight: 600;
+      }
+
+      .scrim {
+        position: fixed;
+        z-index: 25;
+        inset: 0;
+        display: none;
+        background: rgb(3 7 13 / 65%);
+        backdrop-filter: blur(2px);
+      }
+
+      .toast {
+        position: fixed;
+        z-index: 100;
+        bottom: 27px;
+        left: 50%;
+        max-width: min(480px, calc(100vw - 32px));
+        padding: 10px 14px;
+        border: 1px solid #3b4a62;
+        border-radius: 9px;
+        background: #1b2534;
+        color: #dbe5f4;
+        font-size: 11px;
+        line-height: 1.5;
+        box-shadow: var(--shadow);
+        opacity: 0;
+        pointer-events: none;
+        transform: translate(-50%, 12px);
+        transition: 180ms ease;
+      }
+
+      .toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 0.45;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+
+      @media (max-width: 1050px) {
+        .app {
+          grid-template-columns: 232px minmax(0, 1fr);
+        }
+
+        .brand {
+          padding: 0 16px;
+        }
+
+        .preview-label {
+          display: none;
+        }
+
+        .topbar {
+          padding: 0 19px;
+        }
+
+        .conversation,
+        .composer-shell {
+          padding-right: 25px;
+          padding-left: 25px;
+        }
+
+        .command-menu {
+          right: 25px;
+          left: 25px;
+        }
+
+        .composer-hint {
+          display: none;
+        }
+      }
+
+      @media (max-width: 760px) {
+        .app {
+          display: block;
+        }
+
+        .sidebar {
+          position: fixed;
+          top: 0;
+          bottom: 0;
+          left: 0;
+          width: min(286px, 86vw);
+          box-shadow: 24px 0 70px rgb(0 0 0 / 35%);
+          transform: translateX(-102%);
+          transition: transform 190ms ease;
+        }
+
+        body.sidebar-open .sidebar {
+          transform: translateX(0);
+        }
+
+        body.sidebar-open .scrim {
+          display: block;
+        }
+
+        .main {
+          height: 100dvh;
+        }
+
+        .mobile-menu {
+          display: inline-grid;
+        }
+
+        .topbar {
+          min-height: 62px;
+          gap: 8px;
+          padding: 0 12px;
+        }
+
+        .conversation-title {
+          max-width: 42vw;
+          font-size: 12px;
+        }
+
+        .conversation-subtitle {
+          display: none;
+        }
+
+        .heading-row {
+          gap: 7px;
+        }
+
+        .status-pill {
+          padding: 3px 6px;
+          font-size: 9px;
+        }
+
+        .model-button {
+          width: 33px;
+          justify-content: center;
+          padding: 0;
+        }
+
+        .model-button span,
+        .model-button .chevron {
+          display: none;
+        }
+
+        .mode-button {
+          display: none;
+        }
+
+        .topbar-actions {
+          gap: 4px;
+        }
+
+        .topbar-actions .icon-button {
+          width: 30px;
+          height: 32px;
+        }
+
+        .model-popover {
+          top: 54px;
+          right: 62px;
+        }
+
+        .conversation {
+          padding: 21px 15px 25px;
+        }
+
+        .message {
+          gap: 9px;
+          margin-bottom: 23px;
+        }
+
+        .message-avatar {
+          width: 27px;
+          height: 27px;
+          border-radius: 8px;
+        }
+
+        .message-model {
+          display: none;
+        }
+
+        .message-text {
+          font-size: 12px;
+          line-height: 1.8;
+        }
+
+        .user-message > div {
+          max-width: 90%;
+        }
+
+        .user-bubble {
+          padding: 10px 13px;
+          font-size: 12px;
+        }
+
+        .tool-header {
+          gap: 7px;
+          padding: 0 9px;
+        }
+
+        .tool-target {
+          max-width: 38vw;
+        }
+
+        .tool-status {
+          font-size: 0;
+        }
+
+        .tool-detail {
+          padding: 0 10px 10px;
+        }
+
+        .approval-heading,
+        .approval-actions {
+          padding-right: 12px;
+          padding-left: 12px;
+        }
+
+        .approval-path {
+          padding-right: 12px;
+          padding-left: 12px;
+          font-size: 9px;
+        }
+
+        .diff {
+          margin-right: 10px;
+          margin-left: 10px;
+          font-size: 9px;
+        }
+
+        .approval-scope {
+          padding-right: 12px;
+          padding-left: 12px;
+          font-size: 9px;
+        }
+
+        .approval-actions {
+          flex-wrap: wrap;
+        }
+
+        .approval-actions .button {
+          min-height: 37px;
+          flex: 1;
+          padding: 0 8px;
+          font-size: 10px;
+        }
+
+        .composer-shell {
+          padding: 0 11px 10px;
+        }
+
+        .composer textarea {
+          min-height: 53px;
+          padding: 13px 13px 7px;
+          font-size: 12px;
+        }
+
+        .command-menu {
+          right: 11px;
+          left: 11px;
+          max-height: 280px;
+        }
+
+        .command-option-name {
+          min-width: 96px;
+        }
+
+        .command-option-description {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .statusbar {
+          gap: 9px;
+          font-size: 8px;
+        }
+
+        .statusbar .cache-metric,
+        .statusbar .speed-metric {
+          display: none;
+        }
+
+        .preview-note {
+          font-size: 9px;
+        }
+
+        .toast {
+          bottom: 20px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          scroll-behavior: auto !important;
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+      <symbol id="i-logo" viewBox="0 0 24 24">
+        <path d="m7 7 5 5-5 5M13 17h4" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14" />
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-4-4" />
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path d="M3 7.5V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+      </symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24">
+        <path d="M20 14a3 3 0 0 1-3 3H9l-5 4V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z" />
+      </symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24">
+        <path d="m7 10 5 5 5-5" />
+      </symbol>
+      <symbol id="i-panel" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M15 4v16" />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <circle cx="5" cy="12" r="1" />
+        <circle cx="12" cy="12" r="1" />
+        <circle cx="19" cy="12" r="1" />
+      </symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24">
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+        <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+        <rect x="10" y="10" width="4" height="4" rx=".5" />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z" />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24">
+        <path d="M12 19V5m-6 6 6-6 6 6" />
+      </symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24">
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+      </symbol>
+      <symbol id="i-command" viewBox="0 0 24 24">
+        <path d="M9 6V5a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v14a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <path d="m5 12 4 4L19 6" />
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24">
+        <path d="m6 6 12 12M18 6 6 18" />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+        <path d="M14 2v6h6M8 13h8M8 17h6" />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24">
+        <path d="m5 7 5 5-5 5M13 17h6" />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="12" height="12" rx="2" />
+        <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24">
+        <path d="M4 7h16M4 12h16M4 17h16" />
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v6M12 7h.01" />
+      </symbol>
+      <symbol id="i-git" viewBox="0 0 24 24">
+        <circle cx="6" cy="5" r="2" />
+        <circle cx="6" cy="19" r="2" />
+        <circle cx="18" cy="7" r="2" />
+        <path d="M6 7v10M8 15h4a6 6 0 0 0 6-6V7" />
+      </symbol>
+    </svg>
+
+    <div class="app">
+      <aside class="sidebar" id="sidebar" aria-label="会话侧栏">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg class="icon"><use href="#i-logo" /></svg>
+          </div>
+          <div class="brand-name">ShanaAgent</div>
+          <span class="preview-label">PREVIEW</span>
+        </div>
+
+        <div class="workspace">
+          <div class="workspace-icon">
+            <svg class="icon"><use href="#i-folder" /></svg>
+          </div>
+          <div class="workspace-copy">
+            <div class="workspace-name">ShanaAgent</div>
+            <div class="workspace-path">~/projects/ShanaAgent</div>
+          </div>
+          <span class="live-dot" title="示例工作区"></span>
+        </div>
+
+        <button class="new-session" id="newSession" type="button">
+          <svg class="icon"><use href="#i-plus" /></svg>
+          新建会话
+          <span style="margin-left: auto; color: var(--faint); font-family: var(--mono); font-size: 9px"
+            >⌘ N</span
+          >
+        </button>
+
+        <div class="session-search">
+          <svg class="icon"><use href="#i-search" /></svg>
+          <input
+            id="sessionSearch"
+            type="search"
+            placeholder="搜索会话…"
+            aria-label="搜索会话"
+            autocomplete="off"
+          />
+        </div>
+
+        <nav class="session-list" id="sessionList" aria-label="历史会话">
+          <div class="session-group">今天</div>
+          <button
+            class="session-item active"
+            type="button"
+            data-title="WebSocket 自动重连"
+            data-search="websocket 自动重连 前端"
+          >
+            <div class="session-title-row">
+              <span class="session-title">WebSocket 自动重连</span>
+              <span class="session-time">14:32</span>
+            </div>
+            <div class="session-preview">帮我检查一下重连逻辑…</div>
+          </button>
+          <button
+            class="session-item"
+            type="button"
+            data-title="优化 Bash 审批策略"
+            data-search="bash 审批策略 安全"
+          >
+            <div class="session-title-row">
+              <span class="session-title">优化 Bash 审批策略</span>
+              <span class="session-time">11:08</span>
+            </div>
+            <div class="session-preview">把只读命令的边界再收紧一些</div>
+          </button>
+          <button
+            class="session-item"
+            type="button"
+            data-title="Session 恢复测试"
+            data-search="session 恢复测试 回放"
+          >
+            <div class="session-title-row">
+              <span class="session-title">Session 恢复测试</span>
+              <span class="session-time">09:46</span>
+            </div>
+            <div class="session-preview">验证中断之后的上下文是否完整</div>
+          </button>
+
+          <div class="session-group">昨天</div>
+          <button
+            class="session-item"
+            type="button"
+            data-title="流式 Markdown 渲染"
+            data-search="markdown 流式渲染 前端"
+          >
+            <div class="session-title-row">
+              <span class="session-title">流式 Markdown 渲染</span>
+              <span class="session-time">18:20</span>
+            </div>
+            <div class="session-preview">代码块跨 delta 时不要闪烁</div>
+          </button>
+          <button
+            class="session-item"
+            type="button"
+            data-title="整理项目说明文档"
+            data-search="项目说明文档 readme"
+          >
+            <div class="session-title-row">
+              <span class="session-title">整理项目说明文档</span>
+              <span class="session-time">15:12</span>
+            </div>
+            <div class="session-preview">让新读者可以快速上手</div>
+          </button>
+
+          <div class="session-group">更早</div>
+          <button
+            class="session-item"
+            type="button"
+            data-title="view_image 视觉模型验证"
+            data-search="view_image 视觉模型 图片"
+          >
+            <div class="session-title-row">
+              <span class="session-title">view_image 视觉模型验证</span>
+              <span class="session-time">11/21</span>
+            </div>
+            <div class="session-preview">检查图片工具与文本模型的切换</div>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="avatar">S</div>
+          <div class="device-copy">
+            <div class="device-name">本机预览</div>
+            <div class="device-state"><span class="live-dot"></span>示例数据 · 未连接后端</div>
+          </div>
+          <button class="icon-button" type="button" aria-label="预览说明" data-action="preview-info">
+            <svg class="icon"><use href="#i-info" /></svg>
+          </button>
+        </div>
+      </aside>
+
+      <div class="scrim" id="scrim" data-action="close-sidebar"></div>
+
+      <main class="main">
+        <header class="topbar">
+          <button class="icon-button mobile-menu" id="mobileMenu" type="button" aria-label="打开会话侧栏">
+            <svg class="icon"><use href="#i-menu" /></svg>
+          </button>
+          <div class="conversation-heading">
+            <div class="heading-row">
+              <h1 class="conversation-title" id="conversationTitle">WebSocket 自动重连</h1>
+              <span class="status-pill waiting" id="statusPill">等待审批</span>
+            </div>
+            <div class="conversation-subtitle">feature/web · 2 turns · 14:32</div>
+          </div>
+          <div class="topbar-actions">
+            <button
+              class="model-button"
+              id="modelButton"
+              type="button"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              <svg class="icon"><use href="#i-cpu" /></svg>
+              <span id="modelName">DeepSeek Flash</span>
+              <svg class="icon chevron"><use href="#i-chevron" /></svg>
+            </button>
+            <button
+              class="mode-button"
+              id="modeButton"
+              data-mode="confirm"
+              type="button"
+              title="点击切换审批模式"
+            >
+              <svg class="icon" style="width: 13px; height: 13px"><use href="#i-shield" /></svg>
+              <span id="modeName">confirm</span>
+            </button>
+            <button
+              class="icon-button"
+              id="detailsButton"
+              type="button"
+              aria-label="打开运行详情"
+              aria-expanded="false"
+            >
+              <svg class="icon"><use href="#i-panel" /></svg>
+            </button>
+          </div>
+
+          <div class="popover model-popover" id="modelPopover" hidden>
+            <div class="popover-label">示例模型</div>
+            <button class="popover-item" type="button" data-model="DeepSeek Flash">
+              <svg class="icon"><use href="#i-cpu" /></svg>DeepSeek Flash
+            </button>
+            <button class="popover-item" type="button" data-model="Qwen Flash">
+              <svg class="icon"><use href="#i-cpu" /></svg>Qwen Flash
+            </button>
+          </div>
+        </header>
+
+        <section class="conversation" id="conversation" aria-label="对话内容">
+          <div class="conversation-inner" id="conversationInner">
+            <div class="date-divider">今天 14:32</div>
+
+            <div class="user-message">
+              <div>
+                <div class="user-label">你 · 14:32</div>
+                <div class="user-bubble">
+                  帮我给 WebSocket 客户端加上自动重连。刷新页面后要能恢复当前状态，但是不要重复提交审批请求。
+                </div>
+              </div>
+            </div>
+
+            <article class="message">
+              <div class="message-avatar">
+                <svg class="icon"><use href="#i-logo" /></svg>
+              </div>
+              <div class="message-body">
+                <div class="message-meta">
+                  <span class="message-author">Shana</span>
+                  <span class="message-model">DeepSeek Flash</span>
+                  <span class="message-time">14:32</span>
+                </div>
+                <div class="message-text">
+                  <p>
+                    我先检查连接管理和命令发送逻辑，重点确认<strong>断线恢复</strong>与<strong>审批幂等</strong>的边界。
+                  </p>
+                  <div class="tool-stack">
+                    <div class="tool-card">
+                      <button
+                        class="tool-header"
+                        type="button"
+                        data-action="toggle-tool"
+                        aria-expanded="false"
+                      >
+                        <span class="tool-icon"
+                          ><svg class="icon"><use href="#i-file" /></svg
+                        ></span>
+                        <span class="tool-name">read</span>
+                        <span class="tool-target">src/web/client/websocket.ts</span>
+                        <span class="tool-status"
+                          ><svg class="icon"><use href="#i-check" /></svg>读取 42 行</span
+                        >
+                        <svg class="icon tool-chevron"><use href="#i-chevron" /></svg>
+                      </button>
+                      <div class="tool-detail" hidden>
+                        <pre>
+export class AgentSocket {
+  private reconnectAttempts = 0;
+  private pendingApprovalId: string | null = null;
+
+  connect() {
+    this.socket = new WebSocket(this.url);
+  }
+}</pre>
+                      </div>
+                    </div>
+                    <div class="tool-card">
+                      <button
+                        class="tool-header"
+                        type="button"
+                        data-action="toggle-tool"
+                        aria-expanded="false"
+                      >
+                        <span class="tool-icon"
+                          ><svg class="icon"><use href="#i-search" /></svg
+                        ></span>
+                        <span class="tool-name">grep</span>
+                        <span class="tool-target">pendingApprovalId</span>
+                        <span class="tool-status"
+                          ><svg class="icon"><use href="#i-check" /></svg>2 处匹配</span
+                        >
+                        <svg class="icon tool-chevron"><use href="#i-chevron" /></svg>
+                      </button>
+                      <div class="tool-detail" hidden>
+                        <pre>
+src/web/client/websocket.ts:8:  private pendingApprovalId: string | null = null;
+src/web/client/main.ts:116:  socket.pendingApprovalId = approval.id;</pre>
+                      </div>
+                    </div>
+                  </div>
+                  <p>当前代码会缓存审批 ID，但重连后没有重新拉取快照。我建议把恢复流程改成下面这样：</p>
+                  <ol>
+                    <li>连接成功后先获取最新的 <code>snapshot</code> 和 <code>history</code>。</li>
+                    <li>如果服务端仍有 pending approval，重新显示审批卡片。</li>
+                    <li>如果审批已经结束，则丢弃本地缓存的 ID，不自动重发。</li>
+                  </ol>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span class="code-language">TypeScript</span>
+                      <span>websocket.ts</span>
+                      <button class="copy-button" type="button" data-action="copy-code">
+                        <svg class="icon"><use href="#i-copy" /></svg>复制
+                      </button>
+                    </div>
+                    <pre><span class="syntax-keyword">async function</span> restoreConnection() {
+  <span class="syntax-keyword">const</span> snapshot = <span class="syntax-keyword">await</span> socket.sync();
+  <span class="syntax-keyword">if</span> (snapshot.pendingApproval) {
+    showApproval(snapshot.pendingApproval);
+  } <span class="syntax-keyword">else</span> {
+    clearCachedApproval();
+  }
+}</pre>
+                  </div>
+                  <p>接下来需要修改命令发送处，避免重连期间把旧请求直接放回队列。</p>
+                </div>
+
+                <div class="approval-card" id="approvalCard">
+                  <div class="approval-heading">
+                    <span class="approval-symbol"
+                      ><svg class="icon"><use href="#i-shield" /></svg
+                    ></span>
+                    <div>
+                      <div class="approval-title">需要你的批准</div>
+                      <div class="approval-subtitle">edit 将修改工作区内的 1 个文件</div>
+                    </div>
+                    <span class="approval-wait">WAITING</span>
+                  </div>
+                  <div class="approval-path">
+                    <svg class="icon"><use href="#i-file" /></svg>
+                    src/web/client/websocket.ts
+                  </div>
+                  <div class="diff" aria-label="编辑 Diff 预览">
+                    <div class="diff-line context">
+                      <span class="line-number">38</span><span> connect() {</span>
+                    </div>
+                    <div class="diff-line context">
+                      <span class="line-number">39</span><span> this.socket = new WebSocket(this.url);</span>
+                    </div>
+                    <div class="diff-line remove">
+                      <span class="line-number">40</span><span>- this.resendPendingCommands();</span>
+                    </div>
+                    <div class="diff-line add">
+                      <span class="line-number">40</span><span>+ this.restoreFromSnapshot();</span>
+                    </div>
+                    <div class="diff-line context"><span class="line-number">41</span><span> }</span></div>
+                    <div class="diff-line context"><span class="line-number">42</span><span>}</span></div>
+                  </div>
+                  <div class="approval-scope">
+                    <svg class="icon"><use href="#i-git" /></svg>
+                    “本会话允许”将记住：edit · src/web/client/websocket.ts
+                  </div>
+                  <div class="approval-actions">
+                    <button class="button danger" type="button" data-decision="deny">拒绝</button>
+                    <button class="button" type="button" data-decision="once">允许一次</button>
+                    <button class="button primary" type="button" data-decision="session">
+                      <svg class="icon"><use href="#i-check" /></svg>本会话允许
+                    </button>
+                  </div>
+                  <div class="approval-result" id="approvalResult" hidden>
+                    <svg class="icon"><use href="#i-check" /></svg>
+                    <span>已允许本次调用</span>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <div class="composer-shell">
+          <div class="composer-wrap">
+            <div class="command-menu" id="commandMenu" hidden>
+              <div class="command-menu-header">
+                <span>命令</span>
+                <span>↑↓ 选择 · Enter 确认 · Esc 关闭</span>
+              </div>
+              <div id="commandOptions"></div>
+            </div>
+            <form class="composer" id="composer">
+              <textarea
+                id="promptInput"
+                rows="2"
+                placeholder="给 Shana 发送消息，或输入 / 使用命令…"
+                aria-label="消息输入"
+              ></textarea>
+              <div class="composer-toolbar">
+                <button class="command-trigger" id="commandTrigger" type="button">
+                  <svg class="icon"><use href="#i-command" /></svg>命令
+                </button>
+                <span class="composer-hint"
+                  ><kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span
+                >
+                <button class="send-button" id="sendButton" type="submit" aria-label="发送消息" disabled>
+                  <svg class="icon"><use href="#i-arrow-up" /></svg>
+                </button>
+              </div>
+            </form>
+            <div class="statusbar">
+              <span
+                ><svg class="icon"><use href="#i-cpu" /></svg>Context ~32.4k / 128k</span
+              >
+              <span class="cache-metric">Cache 24%</span>
+              <span class="speed-metric">68 tok/s</span>
+              <span class="preview-note">界面原型 · 示例指标 · 无真实后端</span>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <aside class="details-panel" id="detailsPanel" aria-label="运行详情" aria-hidden="true">
+      <div class="details-header">
+        <h2>运行详情</h2>
+        <button class="icon-button" id="closeDetails" type="button" aria-label="关闭运行详情">
+          <svg class="icon"><use href="#i-x" /></svg>
+        </button>
+      </div>
+      <section class="details-section">
+        <div class="details-label">当前 Run</div>
+        <div class="metric-row">
+          <span>状态</span
+          ><span class="metric-value" id="detailStatus" style="color: var(--amber)">等待审批</span>
+        </div>
+        <div class="metric-row">
+          <span>模型</span><span class="metric-value" id="detailModel">DeepSeek Flash</span>
+        </div>
+        <div class="metric-row">
+          <span>耗时</span><span class="metric-value" id="detailElapsed">18.4s</span>
+        </div>
+        <div class="metric-row"><span>Context</span><span class="metric-value">~32.4k</span></div>
+        <div class="metric-bar"><span></span></div>
+        <div class="metric-row"><span>缓存命中</span><span class="metric-value">24%</span></div>
+        <div class="metric-row"><span>输出速度</span><span class="metric-value">68 tok/s</span></div>
+      </section>
+      <section class="details-section">
+        <div class="details-label">执行步骤</div>
+        <div class="run-step"><span class="step-dot done">✓</span><span>读取连接管理代码</span></div>
+        <div class="run-step"><span class="step-dot done">✓</span><span>搜索审批请求引用</span></div>
+        <div class="run-step"><span class="step-dot done">✓</span><span>生成修改方案</span></div>
+        <div class="run-step">
+          <span class="step-dot current">4</span><span id="currentStep">等待 edit 审批</span>
+        </div>
+        <div class="run-step"><span class="step-dot">5</span><span>继续生成回复</span></div>
+      </section>
+      <section class="details-section">
+        <div class="details-label">关于此页面</div>
+        <div class="info-box">
+          这是<strong>纯前端视觉原型</strong>。所有会话、工具结果、Diff
+          和审批均为示例，不会读取工作区、调用模型或修改文件。
+        </div>
+      </section>
+    </aside>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script>
+      const $ = (selector, root = document) => root.querySelector(selector);
+      const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+      const conversation = $("#conversation");
+      const conversationInner = $("#conversationInner");
+      const promptInput = $("#promptInput");
+      const sendButton = $("#sendButton");
+      const statusPill = $("#statusPill");
+      const commandMenu = $("#commandMenu");
+      const commandOptions = $("#commandOptions");
+      const modelPopover = $("#modelPopover");
+      const detailsPanel = $("#detailsPanel");
+      const initialConversation = conversationInner.innerHTML;
+      const state = {
+        status: "waiting",
+        mode: "confirm",
+        model: "DeepSeek Flash",
+        timer: null,
+        commandIndex: 0,
+      };
+      const commands = [
+        { name: "/new", description: "新建空白会话", key: "⌘ N" },
+        { name: "/resume", description: "搜索并恢复历史会话", key: "" },
+        { name: "/model", description: "切换模型", key: "" },
+        { name: "/mode", description: "查看或切换审批模式", key: "" },
+        { name: "/effort", description: "调整后续 Run 的思考强度", key: "" },
+        { name: "/compact", description: "压缩当前上下文", key: "" },
+        { name: "/cancel", description: "取消当前 Run 或审批", key: "Esc" },
+        { name: "/exit", description: "关闭服务（预览中仅关闭面板）", key: "" },
+      ];
+      let toastTimer;
+
+      function icon(name) {
+        return `<svg class="icon" aria-hidden="true"><use href="#i-${name}" /></svg>`;
+      }
+
+      function escapeHtml(value) {
+        return value.replace(
+          /[&<>"']/g,
+          (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character],
+        );
+      }
+
+      function inlineMarkdown(value) {
+        return escapeHtml(value)
+          .replace(/`([^`]+)`/g, "<code>$1</code>")
+          .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      }
+
+      function showToast(message) {
+        const toast = $("#toast");
+        toast.textContent = message;
+        toast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+      }
+
+      function setStatus(status) {
+        state.status = status;
+        const labels = { idle: "空闲", running: "正在生成", waiting: "等待审批" };
+        statusPill.textContent = labels[status];
+        statusPill.className = `status-pill ${status === "idle" ? "" : status}`;
+        sendButton.disabled = status === "waiting";
+        sendButton.classList.toggle("running", status === "running");
+        sendButton.innerHTML = icon(status === "running" ? "stop" : "arrow-up");
+        sendButton.setAttribute("aria-label", status === "running" ? "取消生成" : "发送消息");
+        $("#detailStatus").textContent = labels[status];
+        $("#detailStatus").style.color =
+          status === "waiting" ? "var(--amber)" : status === "running" ? "var(--cyan)" : "var(--green)";
+        $("#currentStep").textContent =
+          status === "waiting" ? "等待 edit 审批" : status === "running" ? "正在生成回复" : "等待下一条指令";
+      }
+
+      function openCommands(filter = "") {
+        state.commandIndex = 0;
+        renderCommands(filter);
+        commandMenu.hidden = false;
+      }
+
+      function closeCommands() {
+        commandMenu.hidden = true;
+      }
+
+      function renderCommands(filter) {
+        const normalized = filter.toLowerCase();
+        const matches = commands.filter((command) => command.name.startsWith(normalized));
+        commandOptions.replaceChildren();
+        if (!matches.length) {
+          const empty = document.createElement("div");
+          empty.className = "command-option";
+          empty.textContent = "没有匹配的命令";
+          commandOptions.append(empty);
+          return;
+        }
+        matches.forEach((command, index) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = `command-option${index === state.commandIndex ? " selected" : ""}`;
+          button.innerHTML = `<span class="command-option-name">${escapeHtml(command.name)}</span><span class="command-option-description">${escapeHtml(command.description)}</span><kbd>${escapeHtml(command.key)}</kbd>`;
+          button.addEventListener("click", () => runCommand(command.name));
+          commandOptions.append(button);
+        });
+      }
+
+      function runCommand(name) {
+        closeCommands();
+        promptInput.value = "";
+        resizePrompt();
+        if (name === "/new") return newSession();
+        if (name === "/resume") {
+          document.body.classList.add("sidebar-open");
+          $("#sessionSearch").focus();
+          return showToast("请选择要恢复的示例会话");
+        }
+        if (name === "/model") return toggleModel();
+        if (name === "/mode") return cycleMode();
+        if (name === "/effort") return showToast("思考强度：high（界面预览）");
+        if (name === "/compact") return showToast("已插入压缩摘要卡片（界面预览）");
+        if (name === "/cancel") return cancelRun();
+        if (name === "/exit") {
+          closeDetails();
+          document.body.classList.remove("sidebar-open");
+          return showToast("预览页不会关闭真实服务");
+        }
+      }
+
+      function newSession() {
+        clearInterval(state.timer);
+        setStatus("idle");
+        $("#conversationTitle").textContent = "新会话";
+        conversationInner.innerHTML = `
+          <div class="empty-state">
+            <div>
+              <div class="empty-mark">${icon("logo")}</div>
+              <h2>从一个想法开始</h2>
+              <p>这是网页端风格预览。你可以发送示例消息，观察流式回复与工具卡片的展示效果。</p>
+              <div class="prompt-suggestions">
+                <button class="suggestion" type="button" data-prompt="帮我检查这个项目的目录结构">检查项目结构</button>
+                <button class="suggestion" type="button" data-prompt="为我规划一个网页端实现方案">规划网页端</button>
+                <button class="suggestion" type="button" data-action="load-sample">加载示例会话</button>
+              </div>
+            </div>
+          </div>`;
+        $$(".session-item").forEach((item) => item.classList.remove("active"));
+        document.body.classList.remove("sidebar-open");
+        conversation.scrollTop = 0;
+        promptInput.focus();
+      }
+
+      function loadSample() {
+        clearInterval(state.timer);
+        conversationInner.innerHTML = initialConversation;
+        $("#conversationTitle").textContent = "WebSocket 自动重连";
+        setStatus("waiting");
+        conversation.scrollTop = conversation.scrollHeight;
+      }
+
+      function resolveApproval(decision) {
+        if (state.status !== "waiting") return;
+        const card = $("#approvalCard");
+        const result = $("#approvalResult");
+        const labels = {
+          once: "已允许本次调用",
+          session: "本会话已允许 edit · websocket.ts",
+          deny: "已拒绝本次编辑",
+          cancelled: "已取消审批",
+        };
+        card.classList.add("resolved");
+        if (decision === "deny") card.classList.add("denied");
+        else if (decision === "cancelled") card.classList.add("cancelled");
+        $(".approval-actions", card).hidden = true;
+        $(".approval-wait", card).textContent =
+          decision === "deny" ? "DENIED" : decision === "cancelled" ? "CANCELLED" : "APPROVED";
+        result.className = `approval-result${decision === "deny" || decision === "cancelled" ? " denied" : ""}`;
+        $("use", result).setAttribute(
+          "href",
+          decision === "deny" || decision === "cancelled" ? "#i-x" : "#i-check",
+        );
+        $("span", result).textContent = labels[decision];
+        result.hidden = false;
+        setStatus("idle");
+        showToast(`${labels[decision]}（界面预览）`);
+      }
+
+      function cancelRun() {
+        if (state.status === "running") {
+          clearInterval(state.timer);
+          state.timer = null;
+          const caret = $(".streaming-caret");
+          if (caret) caret.remove();
+          const note = document.createElement("p");
+          note.className = "cancel-note";
+          note.style.color = "var(--red)";
+          note.textContent = "已停止生成（界面预览）";
+          $(".message-text", $$(".message").at(-1)).append(note);
+          setStatus("idle");
+          return showToast("已取消示例生成");
+        }
+        if (state.status === "waiting") return resolveApproval("cancelled");
+        showToast("当前没有运行中的任务");
+      }
+
+      function appendMessage(role, text) {
+        const message = document.createElement("article");
+        message.className = `message ${role}-message`;
+        if (role === "user") {
+          message.innerHTML = `<div><div class="user-label">你 · 刚刚</div><div class="user-bubble">${escapeHtml(text)}</div></div>`;
+        } else {
+          message.innerHTML = `<div class="message-avatar">${icon("logo")}</div><div class="message-body"><div class="message-meta"><span class="message-author">Shana</span><span class="message-model">${escapeHtml(state.model)}</span><span class="message-time">刚刚</span></div><div class="message-text"></div></div>`;
+        }
+        conversationInner.append(message);
+        return message;
+      }
+
+      function submitPrompt() {
+        const text = promptInput.value.trim();
+        if (!text || state.status === "waiting") return;
+        if (state.status === "running") return cancelRun();
+        if (text.startsWith("/")) {
+          const command = commands.find((item) => item.name === text.split(/\s/)[0]);
+          if (command) return runCommand(command.name);
+        }
+        appendMessage("user", text);
+        promptInput.value = "";
+        resizePrompt();
+        closeCommands();
+        const assistant = appendMessage("assistant", "");
+        const target = $(".message-text", assistant);
+        const response = `收到。这是一个**纯前端预览回复**，不会调用真实模型。\n\n当前页面已经展示了这套视觉方案：\n- 流式消息与工具卡片；\n- Markdown、代码块和 Diff；\n- 审批、取消与命令菜单；\n- 桌面和手机响应式布局。\n\n接入后端后，这里会替换为 \`Controller\` 的真实快照与事件。`;
+        let index = 0;
+        setStatus("running");
+        state.timer = setInterval(() => {
+          index = Math.min(response.length, index + 4);
+          const chunk = response.slice(0, index);
+          target.innerHTML =
+            inlineMarkdown(chunk).replace(/\n/g, "<br>") + '<span class="streaming-caret"></span>';
+          if (nearBottom()) conversation.scrollTop = conversation.scrollHeight;
+          if (index >= response.length) {
+            clearInterval(state.timer);
+            state.timer = null;
+            target.innerHTML = inlineMarkdown(response).replace(/\n/g, "<br>");
+            setStatus("idle");
+          }
+        }, 22);
+      }
+
+      function nearBottom() {
+        return conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 120;
+      }
+
+      function resizePrompt() {
+        promptInput.style.height = "auto";
+        promptInput.style.height = `${Math.min(promptInput.scrollHeight, 170)}px`;
+      }
+
+      function cycleMode() {
+        const modes = ["confirm", "auto", "full"];
+        state.mode = modes[(modes.indexOf(state.mode) + 1) % modes.length];
+        $("#modeName").textContent = state.mode;
+        $("#modeButton").dataset.mode = state.mode;
+        const messages = {
+          confirm: "confirm：超出自动规则的调用将询问",
+          auto: "auto：区内写入将自动允许",
+          full: "full：真实后端将免除工具审批，请谨慎",
+        };
+        showToast(messages[state.mode]);
+      }
+
+      function toggleModel(force) {
+        const shouldOpen = force ?? modelPopover.hidden;
+        modelPopover.hidden = !shouldOpen;
+        $("#modelButton").setAttribute("aria-expanded", String(shouldOpen));
+      }
+
+      function openDetails() {
+        detailsPanel.classList.add("open");
+        detailsPanel.setAttribute("aria-hidden", "false");
+        $("#detailsButton").setAttribute("aria-expanded", "true");
+      }
+
+      function closeDetails() {
+        detailsPanel.classList.remove("open");
+        detailsPanel.setAttribute("aria-hidden", "true");
+        $("#detailsButton").setAttribute("aria-expanded", "false");
+      }
+
+      $("#composer").addEventListener("submit", (event) => {
+        event.preventDefault();
+        submitPrompt();
+      });
+
+      promptInput.addEventListener("input", () => {
+        resizePrompt();
+        const value = promptInput.value;
+        if (value.startsWith("/") && !value.includes(" ")) openCommands(value);
+        else closeCommands();
+      });
+
+      promptInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          if (!commandMenu.hidden && promptInput.value.startsWith("/") && !promptInput.value.includes(" ")) {
+            const options = $$(".command-option", commandOptions);
+            if (options[state.commandIndex]) options[state.commandIndex].click();
+          } else submitPrompt();
+        }
+        if (!commandMenu.hidden && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+          event.preventDefault();
+          const count = $$(".command-option", commandOptions).length;
+          state.commandIndex = (state.commandIndex + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+          renderCommands(promptInput.value);
+        }
+        if (event.key === "Escape") {
+          closeCommands();
+          toggleModel(false);
+          closeDetails();
+          document.body.classList.remove("sidebar-open");
+          if (state.status !== "idle") cancelRun();
+        }
+      });
+
+      $("#commandTrigger").addEventListener("click", () => {
+        if (commandMenu.hidden) {
+          promptInput.value = "/";
+          resizePrompt();
+          openCommands("/");
+          promptInput.focus();
+        } else closeCommands();
+      });
+
+      $("#newSession").addEventListener("click", newSession);
+      $("#modeButton").addEventListener("click", cycleMode);
+      $("#modelButton").addEventListener("click", () => toggleModel());
+      $("#detailsButton").addEventListener("click", openDetails);
+      $("#closeDetails").addEventListener("click", closeDetails);
+      $("#mobileMenu").addEventListener("click", () => document.body.classList.add("sidebar-open"));
+
+      $("#sessionSearch").addEventListener("input", (event) => {
+        const query = event.target.value.trim().toLowerCase();
+        $$(".session-item").forEach((item) => {
+          item.hidden = !`${item.dataset.title} ${item.dataset.search}`.toLowerCase().includes(query);
+        });
+        $$(".session-group").forEach((group) => {
+          let next = group.nextElementSibling;
+          let visible = false;
+          while (next && !next.classList.contains("session-group")) {
+            if (next.classList.contains("session-item") && !next.hidden) visible = true;
+            next = next.nextElementSibling;
+          }
+          group.hidden = !visible;
+        });
+      });
+
+      document.addEventListener("click", async (event) => {
+        const decision = event.target.closest("[data-decision]");
+        if (decision) return resolveApproval(decision.dataset.decision);
+        const tool = event.target.closest('[data-action="toggle-tool"]');
+        if (tool) {
+          const card = tool.closest(".tool-card");
+          const expanded = card.classList.toggle("expanded");
+          $(".tool-detail", card).hidden = !expanded;
+          tool.setAttribute("aria-expanded", String(expanded));
+          return;
+        }
+        const copy = event.target.closest('[data-action="copy-code"]');
+        if (copy) {
+          const code = $("pre", copy.closest(".code-block")).innerText;
+          try {
+            await navigator.clipboard.writeText(code);
+            showToast("代码已复制");
+          } catch {
+            showToast("浏览器未允许剪贴板访问");
+          }
+          return;
+        }
+        const session = event.target.closest(".session-item");
+        if (session) {
+          $$(".session-item").forEach((item) => item.classList.toggle("active", item === session));
+          $("#conversationTitle").textContent = session.dataset.title;
+          document.body.classList.remove("sidebar-open");
+          showToast(`已切换到“${session.dataset.title}”（示例会话）`);
+          return;
+        }
+        const model = event.target.closest("[data-model]");
+        if (model) {
+          state.model = model.dataset.model;
+          $("#modelName").textContent = state.model;
+          $("#detailModel").textContent = state.model;
+          toggleModel(false);
+          showToast(`示例模型已切换为 ${state.model}`);
+          return;
+        }
+        const action = event.target.closest("[data-action]")?.dataset.action;
+        if (action === "close-sidebar") document.body.classList.remove("sidebar-open");
+        if (action === "preview-info") showToast("此页面只展示视觉与交互，不连接 Agent 后端");
+        if (action === "load-sample") loadSample();
+        const suggestion = event.target.closest("[data-prompt]");
+        if (suggestion) {
+          promptInput.value = suggestion.dataset.prompt;
+          resizePrompt();
+          promptInput.focus();
+        }
+        if (!event.target.closest("#modelButton") && !event.target.closest("#modelPopover"))
+          toggleModel(false);
+      });
+
+      setStatus("waiting");
+      conversation.scrollTop = conversation.scrollHeight;
+    </script>
+  </body>
+</html>

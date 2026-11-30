@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { bindExitSignals, createApplication, renderTui } from "../src/main.js";
+import { bindExitSignals, createApplication, parseCliLaunch, renderTui } from "../src/main.js";
 import { bootstrap } from "../src/bootstrap.js";
 import { SessionController } from "../src/core/session-controller.js";
 import { SessionStore } from "../src/sessions/session-store.js";
@@ -28,6 +28,17 @@ vi.mock("../src/llm/model-service.js", async (importOriginal) => {
     }
   }
   return { ...actual, ModelService: FakeModelService };
+});
+
+describe("CLI launch", () => {
+  it("keeps TUI as the default and accepts only the local Web port option", () => {
+    expect(parseCliLaunch([])).toEqual({ mode: "tui" });
+    expect(parseCliLaunch(["web"])).toEqual({ mode: "web", port: 7373 });
+    expect(parseCliLaunch(["web", "--port", "0"])).toEqual({ mode: "web", port: 0 });
+    for (const args of [["unknown"], ["web", "--port"], ["web", "--port", "65536"], ["web", "--open"]]) {
+      expect(() => parseCliLaunch(args)).toThrow("Usage: shana");
+    }
+  });
 });
 
 it("copies selected Unicode text through the native clipboard callback", async () => {

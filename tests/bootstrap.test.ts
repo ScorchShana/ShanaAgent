@@ -101,8 +101,11 @@ describe("bootstrap", () => {
 describe("启动提示词", () => {
   it("启动结果带有系统提示词及六工具的实际声明", () => {
     const result = bootstrap({ homeDir: makeTempDir(), cwd: makeTempDir() });
-    expect(result.prompts.system).toContain("<agent>");
-    expect(result.prompts.system).toContain("<core_rules>");
+    const system = result.prompts.system;
+    expect(system).toContain("<agent>\nYou are a coding agent.");
+    expect(system).toContain("</agent>\n\n<instruction_priority>");
+    expect(system).toContain("</instruction_priority>\n\n<core_rules>");
+    expect(system).toContain("</core_rules>\n\n<decision_rules>");
     // bootstrap 不再携带 registry（agent-loop 按模型 input 能力自建），此处直接构造核对声明。
     const registry = createToolRegistry(process.platform, result.settings, result.prompts);
     expect(registry.names()).toEqual(["read", "glob", "grep", "write", "edit", "bash"]);

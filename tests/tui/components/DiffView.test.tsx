@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { diffViewRows, buildDiff, reconstructEdit } from "../../../src/tui/components/DiffView.js";
+import { buildDiff, reconstructEdit } from "../../../src/presentation/diff.js";
+import { diffViewRows } from "../../../src/tui/components/DiffView.js";
 
 describe("DiffView", () => {
   it("renders separate old/new line numbers and the changed content", () => {

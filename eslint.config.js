@@ -114,6 +114,44 @@ export default tseslint.config(
     },
   },
   {
+    files: ["src/web/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [{ group: ["**/tui/**"], message: "Web 服务端不得依赖 TUI。" }] },
+      ],
+    },
+  },
+  {
+    files: ["src/web/client/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["node:*"], message: "浏览器代码不得依赖 Node。" },
+            {
+              group: [
+                "**/core/**",
+                "**/llm/**",
+                "**/sessions/**",
+                "**/tools/**",
+                "**/security/**",
+                "**/tui/**",
+                "**/application.js",
+                "**/main.js",
+                "../server.js",
+                "../connection.js",
+                "../protocol.js",
+              ],
+              message: "浏览器代码只依赖自身协议与展示模块，不得依赖 Node/Core/TUI/服务端。",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ["src/application.ts"],
     rules: {
       "@typescript-eslint/no-restricted-imports": [

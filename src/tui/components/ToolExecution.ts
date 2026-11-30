@@ -1,5 +1,5 @@
 import type { PendingApproval } from "../../core/state.js";
-import type { ApprovalPreview } from "../approval-preview.js";
+import type { ApprovalPreview } from "../../tools/approval-preview.js";
 import { approvalSummaryLines } from "./ApprovalDialog.js";
 import { diffDisplayRows, styleDiffRow } from "./DiffView.js";
 import { stripVTControlCharacters } from "node:util";

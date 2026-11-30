@@ -1,10 +1,10 @@
 # ShanaAgent
 
-单 Agent、仅 TUI 的本地编码代理：TypeScript · Node.js · 内置 shana-tui，基于 [`@earendil-works/pi-ai`](https://www.npmjs.com/package/@earendil-works/pi-ai) 接入 OpenAI Completions 兼容端点。单进程单活动 Run，多进程可共用同一工作区。
+单 Agent 本地编码代理：TypeScript · Node.js · 内置 shana-tui 与本机 Web UI，基于 [`@earendil-works/pi-ai`](https://www.npmjs.com/package/@earendil-works/pi-ai) 接入 OpenAI Completions 兼容端点。单进程单活动 Run，多进程可共用同一工作区。
 
 ## 功能
 
-- 六个内置工具：`read` / `glob` / `grep` / `write` / `edit` / `bash`
+- 六个内置工具：`read` / `glob` / `grep` / `write` / `edit` / `bash`；视觉模型另启用 `view_image`
 - bash 运行中实时输出：命令执行期间每秒刷新输出尾部（最后 5 行），完成后折叠回最终结果
 - 写操作与命令执行的人工审批，diff 预览
 - 会话持久化为 JSONL（`~/.shana/sessions/`），诊断日志独立存放（`~/.shana/logs/`）且自动脱敏 API Key
@@ -59,6 +59,14 @@ shana
 
 在 TUI 中直接输入需求即可开始对话；写文件与执行命令前会按配置请求审批。
 
+本机 Web 传输服务可单独启动：
+
+```bash
+shana web --port 7373
+```
+
+服务仅监听 `127.0.0.1`，启动时输出带随机令牌的地址；`/healthz` 可用于检查服务状态。当前已完成 WebSocket 协议、同步、提交、取消、审批和清理闭环，浏览器页面 MVP 尚未完成，因此根路径暂时返回 404。关闭服务会等待活动 Run 收尾并释放 Session 锁。
+
 ## 开发
 
 ```bash
@@ -66,6 +74,7 @@ npm run dev    # tsx 直跑源码
 npm run build  # 编译到 dist/
 npm test       # 应用测试（vitest）+ 内置 TUI 框架测试（node:test）
 npm run lint   # ESLint（含层依赖边界强制）
+npm run test:web # 本机 Web 协议、安全与生命周期测试
 ```
 
 架构与开发约束见 [`ShanaAgentArchitecture.md`](./ShanaAgentArchitecture.md)、[`Tool.md`](./Tool.md)、[`AGENTS.md`](./AGENTS.md)。

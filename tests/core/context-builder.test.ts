@@ -492,9 +492,11 @@ describe("V8 AGENTS.md", () => {
     expect(prompt).toContain("<agent>");
     expect(prompt).toContain("<core_rules>");
     expect(prompt).toContain("<agent>\nYou are");
-    expect(prompt).toContain("</agent>\n\n<core_rules>");
-    expect(prompt).toContain("<core_rules>\n- Follow");
-    expect(prompt).toContain("unverified items.\n</core_rules>");
+    expect(prompt).toContain("</agent>\n\n<instruction_priority>");
+    expect(prompt).toContain("</instruction_priority>\n\n<core_rules>");
+    expect(prompt).toContain("<core_rules>\n- Never fabricate facts");
+    expect(prompt).toContain("no further useful in-scope action is feasible.\n</core_rules>");
+    expect(prompt).toContain("</core_rules>\n\n<decision_rules>");
     expect(prompt).not.toContain("<agent>\n\n");
     expect(prompt).not.toContain("<core_rules>\n\n");
     expect(prompt).not.toContain("<project_instructions>");
@@ -536,7 +538,14 @@ it("默认系统提示词拒绝非法 UTF-8 编码", async () => {
 it("默认系统提示词 CRLF checkout 归一为 LF", async () => {
   const read = vi
     .spyOn(fs.promises, "readFile")
-    .mockResolvedValueOnce(Buffer.from("<agent>\r\nrule\r\n</agent>\r\n"));
+    .mockResolvedValueOnce(
+      Buffer.from(
+        "<agent>\r\nYou are a coding agent.\r\n</agent>\r\n\r\n" +
+          "<instruction_priority>\r\nCore Rules first.\r\n</instruction_priority>\r\n\r\n" +
+          "<core_rules>\r\n- Never fabricate facts.\r\n</core_rules>\r\n\r\n" +
+          "<decision_rules>\r\n- Inspect relevant code.\r\n</decision_rules>\r\n",
+      ),
+    );
   try {
     const built = await buildContext({
       records: [],
@@ -544,7 +553,12 @@ it("默认系统提示词 CRLF checkout 归一为 LF", async () => {
       workspacePath: "unused",
       agentsMd: { path: "unused/AGENTS.md", present: false },
     });
-    expect(built.context.systemPrompt).toBe("<agent>\nrule\n</agent>\n");
+    expect(built.context.systemPrompt).toBe(
+      "<agent>\nYou are a coding agent.\n</agent>\n\n" +
+        "<instruction_priority>\nCore Rules first.\n</instruction_priority>\n\n" +
+        "<core_rules>\n- Never fabricate facts.\n</core_rules>\n\n" +
+        "<decision_rules>\n- Inspect relevant code.\n</decision_rules>\n",
+    );
   } finally {
     read.mockRestore();
   }

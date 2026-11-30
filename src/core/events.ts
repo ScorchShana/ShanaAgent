@@ -14,6 +14,7 @@ export interface RunStateChangedEvent {
 export interface ToolStartedEvent {
   type: "tool.started";
   runId: string;
+  assistantRecordSeq: number;
   toolCallId: string;
   toolName: string;
 }
@@ -70,18 +71,31 @@ export type FormalEvent =
   | PermissionResolvedEvent
   | RunFinishedEvent
   | CompactionStartedEvent
-  | CompactionFinishedEvent;
+  | CompactionFinishedEvent
+  | LlmAttemptFinishedEvent;
 
 export interface LlmTextDeltaEvent {
   type: "llm.text.delta";
   runId: string;
+  turn: number;
+  attempt: number;
   delta: string;
 }
 
 export interface LlmThinkingDeltaEvent {
   type: "llm.thinking.delta";
   runId: string;
+  turn: number;
+  attempt: number;
   delta: string;
+}
+
+export interface LlmAttemptFinishedEvent {
+  type: "llm.attempt.finished";
+  runId: string;
+  turn: number;
+  attempt: number;
+  status: "completed" | "failed" | "cancelled";
 }
 
 export interface ToolOutputDeltaEvent {

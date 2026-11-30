@@ -1,13 +1,13 @@
 # ShanaAgent — 架构设计
 
 > 整体架构基线：系统约束、模块责任、控制流程与已确认设计决策。**行为细节（Schema、数值默认、文案、展示交互）以代码实现为唯一依据**；工具边界摘要见 Tool.md。
-> 技术栈：TypeScript · Node.js >=22.19.0 · 内置 shana-tui · `@earendil-works/pi-ai`（固定 1.5.2）；主要面向 DeepSeek Flash / Qwen Flash，单 Agent、仅 TUI。
+> 技术栈：TypeScript · Node.js >=22.19.0 · 内置 shana-tui · 本机 Web UI · `@earendil-works/pi-ai`（固定 1.5.2）；主要面向 DeepSeek Flash / Qwen Flash，单 Agent。
 
 ## 1. 目标、边界与不变量
 
-目标：① 单进程单活动 Run，独占维护操作（手动压缩）不与 Run 重叠；② 多进程可共用工作区，无工作区锁、无跨进程调度、不承诺写文件事务隔离；③ TUI 与 Core 分离，仅经 Controller 命令、只读快照与事件通知交互；④ 直接 `await` 调用链，EventBus 只发通知，正式状态不依赖 UI 重建；⑤ 面向 Flash 模型的稳定多轮工具调用；⑥ 可审计可恢复：完整审计历史、Context 只选完整或受控 Turn、关键记录在副作用前后提交、不自动重放结果未知的工具；⑦ 首发 Windows 与 Linux/WSL，无法同步验收时 Windows 优先。
+目标：① 单进程单活动 Run，独占维护操作（手动压缩）不与 Run 重叠；② 多进程可共用工作区，无工作区锁、无跨进程调度、不承诺写文件事务隔离；③ TUI/Web 与 Core 分离，仅经 Controller 命令、只读快照与事件通知交互；④ 直接 `await` 调用链，EventBus 只发通知，正式状态不依赖 UI 重建；⑤ 面向 Flash 模型的稳定多轮工具调用；⑥ 可审计可恢复：完整审计历史、Context 只选完整或受控 Turn、关键记录在副作用前后提交、不自动重放结果未知的工具；⑦ 首发 Windows 与 Linux/WSL，无法同步验收时 Windows 优先。
 
-非目标：Web/RPC/远程 UI；Subagent/多 Agent/插件/动态扩展；工作区锁与跨进程协同；沙箱隔离恶意代码（定位为**可信开发环境中的误操作防护**）；Session 分支树、历史回退执行、凭据保险库；函数级 Scope Policy。无辅助决策模型：审批由本地三模式策略与保守 bash analyzer 判定，判不了转人工。
+非目标：公网暴露与通用 RPC；Subagent/多 Agent/插件/动态扩展；工作区锁与跨进程协同；沙箱隔离恶意代码（定位为**可信开发环境中的误操作防护**）；Session 分支树、历史回退执行、凭据保险库；函数级 Scope Policy。无辅助决策模型：审批由本地三模式策略与保守 bash analyzer 判定，判不了转人工。
 
 | 编号 | 不变量                                                                                                                    |
 | ---- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -23,12 +23,15 @@
 
 ## 2. 模块与职责
 
-三层位于同一 Node.js 进程。依赖方向从 Controller/AgentLoop 指向基础设施；允许合并小文件，不破坏边界、不做空泛抽象。
+Core、基础设施与 Node 侧展示适配层位于同一进程，浏览器客户端独立运行。依赖方向从 Controller/AgentLoop 指向基础设施；TUI/Web 均只依赖公共 Runtime 与 Controller，不允许合并小文件时破坏边界或引入空泛抽象。
 
 ```mermaid
 flowchart TD
   subgraph TUI[内置 shana-tui]
     VIEW[Components] --> UISTATE[TUI view state]
+  end
+  subgraph WEB[本机 Web Adapter]
+    SERVER[HTTP/WebSocket] --> CLIENT[Browser client]
   end
   subgraph CORE[Agent Core]
     CTRL[SessionController - authority] --> LOOP[AgentLoop]
@@ -41,12 +44,13 @@ flowchart TD
     CONFIG[ModelConfigStore + SettingsStore]
   end
   VIEW -->|commands| CTRL
+  SERVER -->|commands / snapshot| CTRL
   LOOP --> LLM & TOOLS & STORE
   CTRL --> STORE
   LLM --> CONFIG
   CTRL & LOOP & PERM --> BUS[EventBus - notifications only]
-  BUS --> UISTATE
-  CTRL -->|snapshot/subscribe| UISTATE
+  BUS --> UISTATE & SERVER
+  CTRL -->|snapshot/subscribe| UISTATE & SERVER
 ```
 
 - `SessionController`：活动 Session/Run/独占操作与状态转换的唯一权威；命令入口 + 快照/订阅。
@@ -59,13 +63,14 @@ flowchart TD
 - `SessionStore`/Recovery：生命周期、持久化、独占锁、续写、校验、压缩检查点；唯一历史数据源。
 - `ModelConfigStore`/`SettingsStore`：配置读取校验与原子写回，不静默修复损坏配置。
 - TUI：交互与展示；不直接调用 LLM、不用 Token Delta 组装权威消息。
+- Web Adapter：本机 HTTP 静态资源与 WebSocket 传输；令牌、Host/Origin、协议校验、连接代次和同步屏障归适配层。Core 不拥有 `revision/seq/sessionGeneration`，浏览器不持有凭据、不直接访问文件系统或 Shell。
 
 ## 3. Controller 状态与事件
 
 - 命令：Prompt 仅空闲可提交（Core 层再校验 Busy）；运行中可草稿/取消/审批/调整后续 Run 强度；`/model` `/new` `/resume` `/compact` `/exit` `/mode` 在空闲或其允许生命周期内处理；`/compact` 是独占维护操作；Run 结束后草稿保留、**绝不自动提交**。
 - 状态：`idle / running(phase) / compacting`；phase ∈ preparing/streaming/compacting/executing_tool/awaiting_approval/cancelling/finalizing；outcome ∈ completed/cancelled/failed/turn_limit。Controller 唯一改变状态；Run 计时用单调时钟。
 - 取消截止点：开始提交终止记录前取消有效；开始提交时冻结最终结果，此后取消不改结果。即使终止持久化失败，也在内存终结并发布 `failed`（注明未持久化）；`run.finished` 恰一次。取消不丢弃已完整生成的响应（照常落盘；归一化后有 call 的进 Context，零 call 的按 truncated 排除，§6），仅阻止后续工具执行；流式中途取消把已生成部分落盘为 aborted Turn（§6）；已开始的 write/edit 写入临界区完成并如实报告。
-- 事件三类：Command（有返回/异常）、正式生命周期 Event、流式展示 Event（可合并跳过）。一致性快照 + 订阅同一操作提供；快照轻量不含全量历史，历史由 TUI 按需经 Controller 读取已提交记录。审批摘要对 write/edit 携带**完整调用参数**供 Diff 预览，载体不截断（折叠仅展示层）。流式事件含 `tool.output.delta`（bash 运行中输出尾快照，~1Hz、整体替换语义、直发不合并）：仅展示，不入快照/Context/JSONL，取消即清除。
+- 事件三类：Command（有返回/异常）、正式生命周期 Event、流式展示 Event（可合并跳过）。一致性快照 + 订阅同一操作提供；快照轻量不含全量历史，历史由 TUI/Web 按需经 Controller 读取已提交记录；Web 响应带 Session 代次，切换后丢弃迟到响应。审批摘要对 write/edit 携带**完整调用参数**供 Diff 预览，载体不截断（折叠仅展示层）。流式事件含 `tool.output.delta`（bash 运行中输出尾快照，~1Hz、整体替换语义、直发不合并）：仅展示，不入快照/Context/JSONL，取消即清除。
 
 ## 4. AgentLoop 与 LLM 请求
 
@@ -98,7 +103,7 @@ flowchart TD
 - Bash 授权按原始命令串精确匹配，空白也参与比较。同一命令即使文件内容或仓库状态变化也复用显式授权。授权保存在活动 Session 内存中，切换审批模式可以复用，切换 Session 或退出进程时清空。
 - Bash 授权未命中时，confirm/auto 按需加载解析器，检查整条命令的语法、各段命令及参数、重定向、执行环境与真实目标。无法确认时整次调用询问一次。full 和授权命中均跳过分析。支持的调用与 Git 查询边界见 [Bash 调用审批策略](./bash-policy.md)。
 - 文件工具和自动放行的 Bash 调用在执行前复验已确定的目标。复验与操作间仍可能发生并发修改。write 对准备时不存在的目标使用排他创建，若同名文件已出现，保留该文件并返回路径变化错误。
-- Diff 预览与历史回看是**纯 TUI 展示层**：不新增事件；预览旧内容按需读盘（预览≠执行时刻），历史回看用持久化参数 + priorContent 重建、不读盘；模型可见 ToolResult 不含 Diff。
+- Diff 预览与历史回看是**纯展示层**：不新增事件；预览旧内容按需读盘（预览≠执行时刻），历史回看用持久化参数 + priorContent 重建、不读盘；模型可见 ToolResult 不含 Diff。
 - Shell 边界：每调用独立子进程（cwd 固定工作区根）；超时混合收尾——确认终止 → 确定超时结果、Run 继续，无法确认 → 副作用未知收尾并阻塞下个 Run 至知情确认。取消/退出终止进程树并等待收尾，未确认如实提示可能遗留进程；不回滚副作用；结果未知按 §6 门控。取消且确认终止的 bash 返回确定态结果，文案提示命令可能已部分执行、需先核实副作用（不触发门控）；无法确认终止仍按 unknown 门控。运行中 TUI 以 ≤1Hz 尾快照展示实时输出，仅展示层，最终裁剪结果不变。
 
 ## 6. Session：创建、恢复、保存
@@ -142,7 +147,7 @@ System Prompt (<agent> + <core_rules>) + <environment> + <project_instructions>
 
 ## 8. 配置与模型管理
 
-- `model.json`：自有格式，解析映射为 pi-ai Model；`api` 固定 openai-completions；`/model` 只列用户配置模型。凭据**仅明文 apiKey**，不支持 `$VAR`、不用 pi-ai 凭据链；TUI 掩码、日志与错误脱敏（Provider 回显可能含 Key 片段，须二次脱敏）；工具调用参数例外保留原文。`contextWindow`/`maxTokens` 必填，前者可有意低于官方上限、按配置生效。`compat` 不依赖 pi-ai 自动探测，`supportsDeveloperRole` 默认 false、`requiresToolsWithToolHistory` 默认 true（pi-ai 1.5.1 起无工具请求默认省略 tools 字段，此默认值维持压缩摘要请求发送 `tools: []` 的原有前缀）、显式配置优先。第一版不做费用记账。无有效模型可启动但禁提交；`/model` 与强度调整原子写回、只影响后续 Run；每 Run 固定模型快照。
+- `model.json`：自有格式，解析映射为 pi-ai Model；`api` 固定 openai-completions；`/model` 只列用户配置模型。凭据**仅明文 apiKey**，不支持 `$VAR`、不用 pi-ai 凭据链；TUI/Web 掩码、日志与错误脱敏（Provider 回显可能含 Key 片段，须二次脱敏）；工具调用参数例外保留原文。`contextWindow`/`maxTokens` 必填，前者可有意低于官方上限、按配置生效。`compat` 不依赖 pi-ai 自动探测，`supportsDeveloperRole` 默认 false、`requiresToolsWithToolHistory` 默认 true（pi-ai 1.5.1 起无工具请求默认省略 tools 字段，此默认值维持压缩摘要请求发送 `tools: []` 的原有前缀）、显式配置优先。第一版不做费用记账。无有效模型可启动但禁提交；`/model` 与强度调整原子写回、只影响后续 Run；每 Run 固定模型快照。
 - `settings.json`：无 version，严格 Schema 拒损坏、不静默修复；数值参数 = 可配置项 + 代码命名常量，默认值与范围以代码（`src/llm/settings-store.ts`）为准；启动加载、重启生效；写入临时文件 + 原子替换，多进程不加锁。`decisionTimeoutMs` 已随决策模型移除：旧 settings 含该键将报"未知字段"启动失败，删除该键即完成迁移。
 
 ## 9. 内置 shana-tui TUI
@@ -168,11 +173,12 @@ System Prompt (<agent> + <core_rules>) + <environment> + <project_instructions>
 │   │                             # view-image / image-header
 │   ├── security/                 # permissions / approval-manager / bash-policy / path-policy
 │   ├── sessions/                 # session-store / records / recovery / compaction-store
+│   ├── web/                      # 本机 HTTP/WebSocket、协议、连接与同步（不依赖 tui）
 │   └── tui/                      # app / store / theme / approval-preview / syntax-highlight
 │       ├── framework/            # 内置 shana-tui、native 与许可
 │       └── components/           # Conversation / AssistantMessage / UserMessage / SystemMessage / SkillMessage
 │                                 # ToolExecution / ToolRenderers / ApprovalDialog / DiffView / StatusBar / BottomSelector
-└── tests/                        # 镜像 src/：core / llm / tools / security / sessions / tui / integration
+└── tests/                        # 镜像 src/：core / llm / tools / security / sessions / tui / web / integration
 ```
 
 不设 PromptQueue、WorkspaceLock、SessionBranchTree、PluginManager、RPC Server 或跨进程协调目录。
