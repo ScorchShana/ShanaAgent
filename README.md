@@ -65,12 +65,15 @@ shana
 shana web --port 7373
 ```
 
-服务仅监听 `127.0.0.1`，启动时输出带随机令牌的地址；`/healthz` 可用于检查服务状态。当前已完成 WebSocket 协议、同步、提交、取消、审批和清理闭环，浏览器页面 MVP 尚未完成，因此根路径暂时返回 404。关闭服务会等待活动 Run 收尾并释放 Session 锁。
+服务仅监听 `127.0.0.1`，启动时输出带随机令牌的地址。可用 `/healthz` 检查服务状态。构建后，根路径提供浏览器页面，支持流式对话和思考过程、工具输出、审批、取消 Run、保留草稿、断线重连和恢复会话。恢复后先显示最近 5 个 Run，向上滚动可加载更早记录。网页批准 `write` 和 `edit` 前必须成功加载 Diff。输入 `/` 可查看命令，包括 `/new`、`/resume`、`/model`、`/mode`、`/effort`、`/compact` 和 `/cancel`。Markdown 渲染仍待实现。关闭服务会等待活动 Run 收尾并释放 Session 锁。
+
+更新 Web 服务后请刷新已打开的标签页。同步失败时可在页面点击「重试同步」，草稿会保留在输入框中。
 
 ## 开发
 
 ```bash
 npm run dev    # tsx 直跑源码
+npm run dev:web # Vite 浏览器开发服务（需另行启动 shana web）
 npm run build  # 编译到 dist/
 npm test       # 应用测试（vitest）+ 内置 TUI 框架测试（node:test）
 npm run lint   # ESLint（含层依赖边界强制）
