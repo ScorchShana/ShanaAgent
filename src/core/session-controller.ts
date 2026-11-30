@@ -40,7 +40,7 @@ export interface RunHandle {
   streamText(delta: string): void;
   streamThinking(delta: string): void;
   streamToolOutput(toolCallId: string, output: string): void;
-  notifyToolStarted(toolCallId: string, toolName: string): void;
+  notifyToolStarted(toolCallId: string, toolName: string, assistantRecordSeq: number): void;
   notifyToolCompleted(toolCallId: string): Promise<void>;
   notifyCompactionStarted(): void;
   notifyCompactionFinished(result: Omit<CompactionFinishedEvent, "type" | "runId">): void;
@@ -574,31 +574,60 @@ export class SessionController {
           this.accumulatedText = this.attemptTextBase;
           this.accumulatedThinking = this.attemptThinkingBase;
         }
+        this.bus.publish({
+          type: "llm.attempt.finished",
+          runId: run.id,
+          turn: current.turn,
+          attempt: current.attempt,
+          status,
+        } satisfies FormalEvent);
         if (!run.cancellationAccepted) this.setPhase("streaming");
       },
       streamText: (delta) => {
         if (run.finished || run.cancellationAccepted) return;
         this.accumulatedText += delta;
         const attempt = this.streamingAttempts.at(-1);
-        if (attempt?.status === "streaming") attempt.text += delta;
-        this.bus.offerDelta({ type: "llm.text.delta", runId: run.id, delta });
-        this.scheduleStreamingFlush();
+        if (attempt?.status === "streaming") {
+          attempt.text += delta;
+          this.bus.offerDelta({
+            type: "llm.text.delta",
+            runId: run.id,
+            turn: attempt.turn,
+            attempt: attempt.attempt,
+            delta,
+          });
+          this.scheduleStreamingFlush();
+        }
       },
       streamThinking: (delta) => {
         if (run.finished || run.cancellationAccepted) return;
         this.accumulatedThinking += delta;
         const attempt = this.streamingAttempts.at(-1);
-        if (attempt?.status === "streaming") attempt.thinking += delta;
-        this.bus.offerDelta({ type: "llm.thinking.delta", runId: run.id, delta });
-        this.scheduleStreamingFlush();
+        if (attempt?.status === "streaming") {
+          attempt.thinking += delta;
+          this.bus.offerDelta({
+            type: "llm.thinking.delta",
+            runId: run.id,
+            turn: attempt.turn,
+            attempt: attempt.attempt,
+            delta,
+          });
+          this.scheduleStreamingFlush();
+        }
       },
       streamToolOutput: (toolCallId, output) => {
         if (run.finished || run.cancellationAccepted) return;
         this.bus.publishStreaming({ type: "tool.output.delta", runId: run.id, toolCallId, delta: output });
       },
-      notifyToolStarted: (toolCallId, toolName) => {
+      notifyToolStarted: (toolCallId, toolName, assistantRecordSeq) => {
         if (run.finished) return;
-        this.bus.publish({ type: "tool.started", runId: run.id, toolCallId, toolName } satisfies FormalEvent);
+        this.bus.publish({
+          type: "tool.started",
+          runId: run.id,
+          toolCallId,
+          toolName,
+          assistantRecordSeq,
+        } satisfies FormalEvent);
       },
       notifyToolCompleted: async (toolCallId) => {
         if (run.finished) return;

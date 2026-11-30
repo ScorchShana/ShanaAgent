@@ -91,6 +91,7 @@ export async function makeRuntime(options: { maxTokens?: number } = {}) {
   return {
     runtime,
     root,
+    workspacePath: workspace,
     apiKey,
     events: [] as BusEvent[],
     setStream(next: (options: StreamTurnOptions) => Promise<TurnResult>) {
@@ -132,17 +133,25 @@ export class TestClient {
 
   async ready(): Promise<void> {
     await this.opened;
-    await this.waitFor(
-      (message) =>
-        message.type === "snapshot" &&
-        message.throughSeq >= 0 &&
-        this.messages.filter((item) => item.type === "snapshot").length >= 2,
-    );
+    await this.waitFor((message) => message.type === "history" && message.requestId === "sync");
   }
 
-  send(type: string, requestId: string, payload?: unknown): void {
+  send(type: string, requestId: string, payload?: unknown, generation?: number | null): void {
+    const sessionGeneration = ["state.resync", "session.list", "service.exit"].includes(type)
+      ? undefined
+      : generation === null
+        ? undefined
+        : (generation ??
+          this.messages.findLast((message) => message.type === "snapshot")?.sessionGeneration ??
+          0);
     this.socket.send(
-      JSON.stringify({ v: 1, type, requestId, ...(payload === undefined ? {} : { payload }) }),
+      JSON.stringify({
+        v: 1,
+        type,
+        requestId,
+        sessionGeneration,
+        ...(payload === undefined ? {} : { payload }),
+      }),
     );
   }
 

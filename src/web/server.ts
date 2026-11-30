@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   createServer,
   type Server as HttpServer,
@@ -6,12 +7,18 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import type { AgentRuntime, RuntimeWarning } from "../application.js";
 import type { BusEvent } from "../core/events.js";
-import type { SessionController } from "../core/session-controller.js";
 import { BusyError, InvalidStateError, NotImplementedCommandError } from "../core/state.js";
+import { DEFAULT_EDIT_MAX_FILE_BYTES } from "../llm/settings-store.js";
+import { buildDiff } from "../presentation/diff.js";
+import { loadApprovalPreview } from "../tools/approval-preview.js";
 import { WebConnection } from "./connection.js";
+import { encodeChunk, historyPage, historyRecord, PAGE_BYTES } from "./history.js";
 import {
   AUTH_SUBPROTOCOL,
   MAX_FRAME_BYTES,
@@ -21,7 +28,9 @@ import {
   encodeServerMessage,
   type ClientRequest,
   type ErrorMessage,
-  type HistoryMessage,
+  type EventMessage,
+  type LiveTool,
+  type SnapshotMessage,
   type ProtocolErrorCode,
   type ServerMessage,
 } from "./protocol.js";
@@ -32,12 +41,22 @@ const CAPABILITIES = ["commands.v1", "snapshot.v1", "history.v1", "events.v1"] a
 export interface WebServerOptions {
   port?: number;
   token?: string;
+  clientAssetsDirectory?: string;
+  workspacePath: string;
+  editMaxFileBytes?: number;
 }
 
 interface ClientBinding {
   socket: WebSocket;
   connection: WebConnection;
-  syncPromise?: Promise<void>;
+  syncPromise?: Promise<boolean>;
+  syncGeneration?: number;
+  preview?: {
+    approvalId: string;
+    generation: number;
+    bytes?: Buffer;
+    nextOffset: number | null;
+  };
 }
 
 const SECURITY_HEADERS = [
@@ -69,7 +88,32 @@ function sanitizeEvent(event: BusEvent, redact: (text: string) => string): BusEv
   if ((event.type === "run.finished" || event.type === "compaction.finished") && event.error !== undefined) {
     return { ...event, error: redact(event.error) };
   }
+  if (event.type === "permission.requested" && event.summary) {
+    const { parameters: _parameters, ...summary } = event.summary;
+    return { ...event, summary };
+  }
   return event;
+}
+
+function boundedSnapshot(snapshot: SnapshotMessage["payload"]): SnapshotMessage["payload"] {
+  if (snapshot.pendingApproval?.summary) {
+    const { parameters: _parameters, ...summary } = snapshot.pendingApproval.summary;
+    snapshot = { ...snapshot, pendingApproval: { ...snapshot.pendingApproval, summary } };
+  }
+  if (Buffer.byteLength(JSON.stringify(snapshot)) <= PAGE_BYTES) return snapshot;
+  const compact = { ...snapshot, accumulatedText: "", accumulatedThinking: "" };
+  if (Buffer.byteLength(JSON.stringify(compact)) <= PAGE_BYTES) return compact;
+  if (snapshot.status.kind === "idle" && snapshot.lastRun?.persisted)
+    return { ...compact, streamingAttempts: [] };
+  return {
+    ...compact,
+    streamingTailOnly: true,
+    streamingAttempts: compact.streamingAttempts.slice(-6).map((attempt) => ({
+      ...attempt,
+      text: attempt.text.slice(-4096),
+      thinking: attempt.thinking.slice(-4096),
+    })),
+  };
 }
 
 export class WebServer {
@@ -78,8 +122,9 @@ export class WebServer {
   private readonly http: HttpServer;
   private readonly wss: WebSocketServer;
   private readonly bindings = new Set<ClientBinding>();
-  private readonly tasks = new Set<Promise<void>>();
+  private readonly tasks = new Set<Promise<unknown>>();
   private readonly startupWarnings: readonly RuntimeWarning[];
+  private readonly clientAssetsDirectory: string;
   private active?: ClientBinding;
   private unsubscribe?: () => void;
   private port = 0;
@@ -88,8 +133,8 @@ export class WebServer {
   private started = false;
   private closing = false;
   private closePromise?: Promise<void>;
-  private historyRefresh?: Promise<void>;
-  private historyRefreshPending = false;
+  private readonly toolOccurrences = new Map<string, number>();
+  private readonly liveTools = new Map<string, LiveTool>();
   private resolveClosed!: () => void;
   private readonly closed = new Promise<void>((resolve) => {
     this.resolveClosed = resolve;
@@ -97,14 +142,20 @@ export class WebServer {
 
   constructor(
     private readonly runtime: AgentRuntime,
-    private readonly options: WebServerOptions = {},
+    private readonly options: WebServerOptions,
   ) {
     const port = options.port ?? 7373;
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid Web port");
     this.port = port;
     this.token = options.token ?? randomBytes(32).toString("base64url");
+    this.clientAssetsDirectory =
+      options.clientAssetsDirectory ?? fileURLToPath(new URL("../../dist/web/", import.meta.url));
     this.http = createServer((request, response) => this.handleHttp(request, response));
-    this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
+    this.wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: MAX_FRAME_BYTES,
+      handleProtocols: (protocols) => (protocols.has(AUTH_SUBPROTOCOL) ? AUTH_SUBPROTOCOL : false),
+    });
     this.runtime.setWarningHandler((warning) => {
       if (this.closing) return;
       const message = sanitizeWarning(warning, this.redact);
@@ -175,7 +226,6 @@ export class WebServer {
       await new Promise<void>((resolve) => this.wss.close(() => resolve()));
       await this.runtime.controller.exit();
       await Promise.allSettled([...this.tasks]);
-      this.historyRefresh = undefined;
     })().finally(() => this.resolveClosed());
     return this.closePromise;
   }
@@ -191,8 +241,38 @@ export class WebServer {
       response.end('{"status":"ok"}');
       return;
     }
+    if (request.method === "GET" && this.serveClient(request.url ?? "", response)) return;
     response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     response.end("Not found");
+  }
+
+  private serveClient(url: string, response: ServerResponse): boolean {
+    const parsed = new URL(url, "http://127.0.0.1");
+    if (parsed.search) return false;
+    const index = parsed.pathname === "/" || parsed.pathname === "/index.html";
+    const asset = /^\/assets\/[A-Za-z0-9._-]+$/.test(parsed.pathname);
+    if (!index && !asset) return false;
+    const name = index ? "index.html" : parsed.pathname.slice(1);
+    let body: Buffer;
+    try {
+      body = readFileSync(join(this.clientAssetsDirectory, name));
+    } catch {
+      return false;
+    }
+    const contentType = name.endsWith(".html")
+      ? "text/html; charset=utf-8"
+      : name.endsWith(".css")
+        ? "text/css; charset=utf-8"
+        : name.endsWith(".js")
+          ? "text/javascript; charset=utf-8"
+          : "application/octet-stream";
+    response.writeHead(200, {
+      "Content-Type": contentType,
+      "Content-Length": body.byteLength,
+      "Cache-Control": index ? "no-cache" : "public, max-age=31536000, immutable",
+    });
+    response.end(body);
+    return true;
   }
 
   private handleUpgrade(request: IncomingMessage, socket: import("node:stream").Duplex, head: Buffer): void {
@@ -249,7 +329,7 @@ export class WebServer {
       return;
     }
     socket.on("message", (data, isBinary) => {
-      void this.track(this.handleMessage(binding, data, isBinary));
+      this.track(this.handleMessage(binding, data, isBinary));
     });
     socket.on("error", () => binding.connection.close(1011, "Connection failed"));
     socket.on("close", () => {
@@ -268,11 +348,13 @@ export class WebServer {
     return true;
   }
 
-  private async synchronize(binding: ClientBinding, initial: boolean): Promise<void> {
-    if (binding.syncPromise) return binding.syncPromise;
+  private async synchronize(binding: ClientBinding, initial: boolean): Promise<boolean> {
+    if (!this.isActive(binding)) return false;
+    if (binding.syncPromise) {
+      if (binding.syncGeneration !== this.sessionGeneration) this.beginSync(binding);
+      return binding.syncPromise;
+    }
     const task = (async () => {
-      if (!this.isActive(binding)) return;
-      binding.connection.beginSync();
       if (initial) {
         binding.connection.sendControl({
           v: 1,
@@ -283,72 +365,83 @@ export class WebServer {
           binding.connection.sendControl({ v: 1, type: "warning", payload: warning });
         }
       }
+      let retryGeneration: number | undefined;
       while (this.isActive(binding)) {
         const generation = this.sessionGeneration;
-        this.sendSnapshot(binding);
-        const history = await this.runtime.controller.readHistory();
+        if (binding.syncGeneration !== generation) this.beginSync(binding);
+        let history;
+        try {
+          history = await this.runtime.controller.readHistory();
+        } catch (error) {
+          if (!this.isActive(binding) || generation !== this.sessionGeneration) continue;
+          if (retryGeneration !== generation) {
+            retryGeneration = generation;
+            await delay(500);
+            continue;
+          }
+          binding.connection.failSync();
+          binding.connection.sendControl({
+            v: 1,
+            type: "sync.status",
+            sessionGeneration: generation,
+            payload: {
+              status: "failed",
+              message: this.redact(error instanceof Error ? error.message : String(error)).slice(0, 1024),
+            },
+          });
+          return false;
+        }
         if (!this.isActive(binding) || generation !== this.sessionGeneration) continue;
-        this.sendHistory(binding, "sync", history, 1, Number.MAX_SAFE_INTEGER);
-        this.sendSnapshot(binding);
-        binding.connection.finishSync(generation);
-        return;
+        const throughSeq = binding.connection.getLastSeq();
+        const snapshot = this.runtime.controller.getSnapshot();
+        this.sendSnapshot(binding, snapshot);
+        binding.connection.sendControl({
+          v: 1,
+          type: "live.tools",
+          sessionGeneration: generation,
+          payload: { tools: [...this.liveTools.values()] },
+        });
+        binding.connection.sendControl(
+          historyPage(history, generation, "sync", {
+            activeRunId: snapshot.status.kind === "running" ? snapshot.status.runId : undefined,
+          }),
+        );
+        binding.connection.finishSync(generation, throughSeq);
+        return binding.connection.state === "ready";
       }
+      return false;
     })();
     binding.syncPromise = task;
     try {
-      await task;
+      return await task;
     } finally {
-      if (binding.syncPromise === task) binding.syncPromise = undefined;
+      binding.syncPromise = undefined;
+      binding.syncGeneration = undefined;
     }
   }
 
-  private sendSnapshot(binding: ClientBinding): void {
+  private beginSync(binding: ClientBinding): void {
+    binding.connection.beginSync();
+    binding.syncGeneration = this.sessionGeneration;
+    this.sendSnapshot(binding);
+    binding.connection.sendControl({
+      v: 1,
+      type: "sync.status",
+      sessionGeneration: this.sessionGeneration,
+      payload: { status: "syncing" },
+    });
+  }
+
+  private sendSnapshot(binding: ClientBinding, snapshot = this.runtime.controller.getSnapshot()): void {
     binding.connection.sendControl({
       v: 1,
       type: "snapshot",
       revision: this.revision,
       sessionGeneration: this.sessionGeneration,
       throughSeq: binding.connection.getLastSeq(),
-      payload: this.runtime.controller.getSnapshot(),
+      workspacePath: this.options.workspacePath,
+      payload: boundedSnapshot(snapshot),
     });
-  }
-
-  private sendHistory(
-    binding: ClientBinding,
-    requestId: string,
-    history: Awaited<ReturnType<SessionController["readHistory"]>>,
-    fromRecordSeq: number,
-    limit: number,
-  ): boolean {
-    const records = history?.records ?? [];
-    const end = Math.min(records.length, fromRecordSeq - 1 + limit);
-    const message: HistoryMessage = {
-      v: 1,
-      type: "history",
-      requestId,
-      sessionGeneration: this.sessionGeneration,
-      payload: {
-        meta: history?.meta ?? null,
-        records: records.slice(fromRecordSeq - 1, end),
-        warnings: history?.warnings ?? [],
-        fromRecordSeq,
-        hasMore: end < records.length,
-      },
-    };
-    binding.connection.sendControl(message);
-    return message.payload.hasMore;
-  }
-
-  private async loadHistory(
-    binding: ClientBinding,
-    requestId: string,
-    fromRecordSeq: number,
-    limit: number,
-  ): Promise<boolean | null> {
-    const generation = this.sessionGeneration;
-    const history = await this.runtime.controller.readHistory();
-    if (!this.isActive(binding) || generation !== this.sessionGeneration) return null;
-    return this.sendHistory(binding, requestId, history, fromRecordSeq, limit);
   }
 
   private async handleMessage(binding: ClientBinding, data: unknown, isBinary: boolean): Promise<void> {
@@ -364,6 +457,7 @@ export class WebServer {
       this.sendError(binding, undefined, this.errorCode(error), this.errorMessage(error));
       return;
     }
+    const switchesSession = request.type === "session.new" || request.type === "session.resume";
     try {
       if (!this.isActive(binding)) return;
       if (request.type === "service.exit") {
@@ -374,41 +468,134 @@ export class WebServer {
         }, 0);
         return;
       }
+      if (request.type === "state.resync") {
+        const resynchronized = await this.synchronize(binding, false);
+        this.sendResult(binding, request.requestId, { resynchronized });
+        return;
+      }
+      if (
+        request.type !== "session.list" &&
+        (binding.connection.state !== "ready" || request.sessionGeneration !== this.sessionGeneration)
+      ) {
+        throw new ProtocolError("SYNC_REQUIRED", "Session synchronization required");
+      }
       if (request.type === "history.load") {
+        const generation = this.sessionGeneration;
+        const history = await this.runtime.controller.readHistory();
+        if (!this.isActive(binding)) return;
         const fromRecordSeq = request.payload?.fromRecordSeq ?? 1;
-        const limit = request.payload?.limit ?? 200;
-        const current = await this.loadHistory(binding, request.requestId, fromRecordSeq, limit);
+        const range = request.payload?.beforeRecordSeq
+          ? { beforeRecordSeq: request.payload.beforeRecordSeq, limit: request.payload.limit }
+          : { fromRecordSeq, limit: request.payload?.limit };
+        const page =
+          generation === this.sessionGeneration && binding.connection.state === "ready"
+            ? historyPage(history, generation, request.requestId, range)
+            : null;
+        if (page) binding.connection.sendControl(page);
         this.sendResult(binding, request.requestId, {
-          current: current !== null,
+          current: page !== null,
           fromRecordSeq,
-          hasMore: current === true,
+          hasMore: page?.payload.hasMore ?? false,
+          nextFromRecordSeq: page?.payload.nextFromRecordSeq,
         });
         return;
       }
-      if (request.type === "state.resync") {
-        await this.synchronize(binding, false);
-        this.sendResult(binding, request.requestId, { resynchronized: true });
+      if (request.type === "history.record") {
+        const history = await this.runtime.controller.readHistory();
+        if (!this.isActive(binding)) return;
+        if (request.sessionGeneration !== this.sessionGeneration || binding.connection.state !== "ready")
+          throw new ProtocolError("SYNC_REQUIRED", "Session synchronization required");
+        const chunk = historyRecord(history, request.payload);
+        if (!chunk) throw new ProtocolError("NOT_FOUND", "History record content not found");
+        this.sendResult(binding, request.requestId, chunk);
         return;
       }
-      const value = await this.execute(request);
-      if (!this.isActive(binding)) return;
-      this.sendResult(binding, request.requestId, value);
-      if (request.type === "session.new" || request.type === "session.resume") {
+      if (request.type === "approval.preview") {
+        await this.sendApprovalPreview(binding, request);
+        return;
+      }
+      const value = await this.execute(binding, request);
+      if (switchesSession) {
         this.sessionGeneration++;
         this.revision++;
-        this.track(this.synchronize(binding, false));
-      } else if (request.type !== "session.list") {
+        this.liveTools.clear();
+        this.toolOccurrences.clear();
+        if (this.active) {
+          this.active.preview = undefined;
+          this.track(this.synchronize(this.active, false));
+        }
+      }
+      if (!this.isActive(binding)) return;
+      this.sendResult(binding, request.requestId, value);
+      if (!switchesSession && request.type !== "session.list" && binding.connection.state === "ready") {
         this.revision++;
         this.sendSnapshot(binding);
       }
     } catch (error) {
+      if (switchesSession && !(error instanceof ProtocolError) && this.active?.connection.state === "ready") {
+        this.revision++;
+        this.sendSnapshot(this.active);
+      }
       if (this.isActive(binding))
         this.sendError(binding, request.requestId, this.errorCode(error), this.errorMessage(error));
     }
   }
 
+  private async sendApprovalPreview(
+    binding: ClientBinding,
+    request: Extract<ClientRequest, { type: "approval.preview" }>,
+  ): Promise<void> {
+    const { approvalId, offset = 0 } = request.payload;
+    const approval = this.runtime.controller.getSnapshot().pendingApproval;
+    if (approval?.id !== approvalId || !["write", "edit"].includes(approval.toolName))
+      throw new InvalidStateError("No matching write or edit approval");
+    let preview = binding.preview;
+    if (offset === 0) {
+      if (preview?.approvalId === approvalId && !preview.bytes && preview.nextOffset === 0)
+        throw new BusyError("Diff preview is loading");
+      preview = { approvalId, generation: this.sessionGeneration, nextOffset: 0 };
+      binding.preview = preview;
+      try {
+        const output = await loadApprovalPreview(approval, {
+          editMaxFileBytes: this.options.editMaxFileBytes ?? DEFAULT_EDIT_MAX_FILE_BYTES,
+        });
+        if (
+          !this.isActive(binding) ||
+          binding.preview !== preview ||
+          this.runtime.controller.getSnapshot().pendingApproval?.id !== approvalId
+        )
+          throw new InvalidStateError("Approval changed");
+        if (output.status !== "ready") {
+          throw new InvalidStateError(
+            output.status === "unavailable" ? (output.reason ?? "无法生成 Diff") : "无法生成 Diff",
+          );
+        }
+        preview.bytes = Buffer.from(JSON.stringify(buildDiff(output.before, output.after)));
+      } catch (error) {
+        if (binding.preview === preview) binding.preview = undefined;
+        throw error;
+      }
+    }
+    if (
+      !preview?.bytes ||
+      preview.approvalId !== approvalId ||
+      preview.generation !== this.sessionGeneration ||
+      preview.nextOffset !== offset
+    )
+      throw new InvalidStateError("Invalid Diff preview offset");
+    const chunk = encodeChunk(preview.bytes, offset)!;
+    if (this.sendResult(binding, request.requestId, chunk)) {
+      preview.nextOffset = chunk.nextOffset;
+      if (chunk.nextOffset === null) preview.bytes = undefined;
+    }
+  }
+
   private async execute(
-    request: Exclude<ClientRequest, { type: "history.load" | "state.resync" | "service.exit" }>,
+    binding: ClientBinding,
+    request: Exclude<
+      ClientRequest,
+      { type: "history.load" | "history.record" | "approval.preview" | "state.resync" | "service.exit" }
+    >,
   ): Promise<unknown> {
     const controller = this.runtime.controller;
     switch (request.type) {
@@ -416,9 +603,26 @@ export class WebServer {
         return controller.submitPrompt(request.payload.text);
       case "run.cancel":
         return controller.cancel() ?? null;
-      case "approval.resolve":
+      case "approval.resolve": {
+        const approval = controller.getSnapshot().pendingApproval;
+        if (
+          approval?.id === request.payload.approvalId &&
+          (request.payload.decision === "once" || request.payload.decision === "session")
+        ) {
+          if (request.payload.decision === "session" && approval.onceOnly)
+            throw new InvalidStateError("Approval can only be granted once");
+          const preview = binding.preview;
+          if (
+            ["write", "edit"].includes(approval.toolName) &&
+            (preview?.approvalId !== approval.id ||
+              preview.generation !== this.sessionGeneration ||
+              preview.nextOffset !== null)
+          )
+            throw new InvalidStateError("请先成功加载当前审批的 Diff");
+        }
         controller.resolveApproval(request.payload.approvalId, request.payload.decision);
         return null;
+      }
       case "session.new":
         return controller.newSession();
       case "session.resume":
@@ -442,51 +646,71 @@ export class WebServer {
   private onEvent(event: BusEvent): void {
     if (this.closing) return;
     this.revision++;
-    const safeEvent = sanitizeEvent(event, this.redact);
+    const safeEvent = this.trackLiveTool(sanitizeEvent(event, this.redact));
+    if (event.type === "permission.resolved" || event.type === "permission.requested") {
+      for (const binding of this.bindings) binding.preview = undefined;
+    }
     for (const binding of this.bindings) binding.connection.publishEvent(safeEvent);
-    if (event.type === "run.finished") {
+    if (
+      event.type === "run.finished" ||
+      event.type === "permission.requested" ||
+      event.type === "permission.resolved"
+    ) {
       this.revision++;
-      for (const binding of this.bindings) this.sendSnapshot(binding);
-      this.historyRefreshPending = true;
-      this.track(this.refreshHistories());
+      for (const binding of this.bindings) {
+        if (binding.connection.state === "ready") this.sendSnapshot(binding);
+      }
     }
   }
 
-  private refreshHistories(): Promise<void> {
-    if (this.historyRefresh) return this.historyRefresh;
-    const task = (async () => {
-      do {
-        this.historyRefreshPending = false;
-        const generation = this.sessionGeneration;
-        const history = await this.runtime.controller.readHistory();
-        if (this.closing || generation !== this.sessionGeneration) return;
-        for (const binding of this.bindings) {
-          if (this.isActive(binding))
-            this.sendHistory(
-              binding,
-              `history:${history?.records.at(-1)?.recordSeq ?? 0}`,
-              history,
-              1,
-              Number.MAX_SAFE_INTEGER,
-            );
-        }
-      } while (this.historyRefreshPending && !this.closing);
-    })()
-      .catch((error: unknown) => {
-        if (this.closing) return;
-        for (const binding of this.bindings)
-          this.sendError(binding, undefined, this.errorCode(error), this.errorMessage(error));
-      })
-      .finally(() => {
-        this.historyRefresh = undefined;
-        this.historyRefreshPending = false;
+  private trackLiveTool(event: BusEvent): EventMessage["payload"] {
+    if (event.type === "run.started") {
+      this.liveTools.clear();
+      this.toolOccurrences.clear();
+    } else if (
+      event.type === "run.finished" ||
+      (event.type === "run.state_changed" && event.phase === "cancelling")
+    ) {
+      this.liveTools.clear();
+      this.toolOccurrences.clear();
+    } else if (event.type === "tool.started") {
+      const identity = JSON.stringify([event.runId, event.toolCallId]);
+      const occurrence = (this.toolOccurrences.get(identity) ?? 0) + 1;
+      this.toolOccurrences.set(identity, occurrence);
+      const turn = this.runtime.controller
+        .getSnapshot()
+        .streamingAttempts.findLast((attempt) => attempt.status === "completed")?.turn;
+      const key = JSON.stringify([event.runId, event.toolCallId, occurrence]);
+      this.liveTools.set(key, {
+        runId: event.runId,
+        toolCallId: event.toolCallId,
+        assistantRecordSeq: event.assistantRecordSeq,
+        toolName: event.toolName,
+        occurrence,
+        turn,
       });
-    this.historyRefresh = task;
-    return task;
+      return { ...event, occurrence, turn };
+    } else if (
+      (event.type === "tool.output.delta" || event.type === "tool.completed") &&
+      event.runId &&
+      event.toolCallId
+    ) {
+      const liveTool = [...this.liveTools.values()].findLast(
+        (tool) => tool.runId === event.runId && tool.toolCallId === event.toolCallId,
+      );
+      if (liveTool) {
+        const key = JSON.stringify([liveTool.runId, liveTool.toolCallId, liveTool.occurrence]);
+        if (event.type === "tool.output.delta")
+          this.liveTools.set(key, { ...liveTool, liveOutput: event.delta });
+        else this.liveTools.delete(key);
+        return { ...event, occurrence: liveTool.occurrence };
+      }
+    }
+    return event;
   }
 
-  private sendResult(binding: ClientBinding, requestId: string, payload: unknown): void {
-    binding.connection.sendControl({ v: 1, type: "result", requestId, payload });
+  private sendResult(binding: ClientBinding, requestId: string, payload: unknown): boolean {
+    return binding.connection.sendControl({ v: 1, type: "result", requestId, payload });
   }
 
   private sendError(
@@ -523,12 +747,11 @@ export class WebServer {
     return !this.closing && this.active === binding && binding.socket.readyState === WebSocket.OPEN;
   }
 
-  private track(task: Promise<void>): Promise<void> {
+  private track(task: Promise<unknown>): void {
     this.tasks.add(task);
     void task.then(
       () => this.tasks.delete(task),
       () => this.tasks.delete(task),
     );
-    return task;
   }
 }

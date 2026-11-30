@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ShanaAgent</title>
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" class="symbols">
+      <symbol id="i-logo" viewBox="0 0 24 24"><path d="m7 7 5 5-5 5M13 17h4" /></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path d="M3 7.5V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+      </symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24">
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+        <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z" />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" /></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M13 17h6" /></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+    </svg>
+
+    <div class="app">
+      <aside class="sidebar" id="sidebar" aria-label="会话侧栏">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg class="icon"><use href="#i-logo" /></svg>
+          </div>
+          <div class="brand-name">ShanaAgent</div>
+          <span class="preview-label">LOCAL</span>
+        </div>
+        <div class="workspace">
+          <div class="workspace-icon">
+            <svg class="icon"><use href="#i-folder" /></svg>
+          </div>
+          <div class="workspace-copy">
+            <div class="workspace-name">本机工作区</div>
+            <div class="workspace-path" id="workspacePath">等待连接</div>
+          </div>
+          <span class="live-dot" id="connectionDot"></span>
+        </div>
+        <button class="new-session" id="newSessionButton" type="button">
+          <svg class="icon"><use href="#i-logo" /></svg>新建会话
+        </button>
+        <div class="sidebar-section-label">会话</div>
+        <nav class="session-list" id="sessionList" aria-label="历史会话"></nav>
+        <div class="sidebar-footer">
+          <div class="avatar">S</div>
+          <div class="device-copy">
+            <div class="device-name">本机控制器</div>
+            <div class="device-state">
+              <span class="live-dot" id="footerDot"></span><span id="connectionText">正在连接</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div class="scrim" id="scrim"></div>
+
+      <main class="main">
+        <header class="topbar">
+          <button class="icon-button mobile-menu" id="mobileMenu" type="button" aria-label="打开会话侧栏">
+            <svg class="icon"><use href="#i-menu" /></svg>
+          </button>
+          <div class="conversation-heading">
+            <div class="heading-row">
+              <h1 class="conversation-title" id="conversationTitle">ShanaAgent</h1>
+              <span class="status-pill waiting" id="statusPill">正在连接</span>
+            </div>
+            <div class="conversation-subtitle" id="conversationSubtitle">本机 WebSocket · 等待同步</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="model-button" title="当前模型"
+              ><svg class="icon"><use href="#i-cpu" /></svg><span id="modelName">未选择模型</span></span
+            >
+            <span class="mode-button" id="modeBadge" title="审批模式"
+              ><svg class="icon"><use href="#i-shield" /></svg><span id="modeName">—</span></span
+            >
+            <button
+              class="icon-button cancel-button"
+              id="cancelButton"
+              type="button"
+              aria-label="取消当前 Run"
+              title="取消当前 Run"
+              hidden
+            >
+              <svg class="icon"><use href="#i-stop" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <section class="conversation" id="conversation" aria-label="对话内容" aria-live="polite">
+          <div class="conversation-inner" id="conversationInner"></div>
+        </section>
+
+        <div class="composer-shell">
+          <div class="composer-wrap">
+            <form class="composer" id="composer">
+              <textarea
+                id="promptInput"
+                rows="2"
+                placeholder="给 Shana 发送消息…"
+                aria-label="消息输入"
+              ></textarea>
+              <div class="composer-toolbar">
+                <span class="composer-hint"
+                  ><kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span
+                >
+                <button class="send-button" id="sendButton" type="submit" aria-label="发送消息" disabled>
+                  <svg class="icon"><use href="#i-arrow-up" /></svg>
+                </button>
+              </div>
+            </form>
+            <div class="command-menu" id="commandMenu" role="listbox" aria-label="命令菜单" hidden></div>
+            <div class="statusbar">
+              <span
+                ><svg class="icon"><use href="#i-cpu" /></svg><span id="contextMetric">Context —</span></span
+              >
+              <span id="runMetric">Idle</span>
+              <span class="preview-note">本机连接 · 仅展示已提交事实</span>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

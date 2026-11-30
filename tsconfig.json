@@ -19,5 +19,12 @@
     "types": ["node"]
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "tests", "src/**/*.test.ts", "src/**/*.node-test.ts"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "tests",
+    "src/web/client/**",
+    "src/**/*.test.ts",
+    "src/**/*.node-test.ts"
+  ]
 }

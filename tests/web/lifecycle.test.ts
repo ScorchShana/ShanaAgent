@@ -15,7 +15,11 @@ afterEach(async () => {
 
 async function start(options: { maxTokens?: number } = {}) {
   const fixture = await makeRuntime(options);
-  const server = new WebServer(fixture.runtime, { port: 0, token: "lifecycle-test-token-0123456789abcdef" });
+  const server = new WebServer(fixture.runtime, {
+    port: 0,
+    token: "lifecycle-test-token-0123456789abcdef",
+    workspacePath: fixture.workspacePath,
+  });
   cleanups.push(() => fixture.cleanup(server));
   await server.start();
   fixture.runtime.controller.eventBus.subscribe((event) => fixture.events.push(event));
@@ -146,6 +150,7 @@ describe("Web lifecycle", () => {
   });
 
   it("terminates a managed Shell child when the service closes", async () => {
+    const timings: Record<string, number> = {};
     const { fixture, server } = await start();
     const args = {
       command: `node -e "require('fs').writeFileSync('child.pid', String(process.pid)); setInterval(() => {}, 1000)"`,
@@ -171,19 +176,28 @@ describe("Web lifecycle", () => {
     expect(await client.result("full")).toMatchObject({ type: "result" });
     const pidPath = path.join(fixture.root, "workspace", "child.pid");
     try {
+      const launch = performance.now();
       client.send("prompt.submit", "p", { text: "start a managed child" });
       await client.waitFor((message) => message.type === "event" && message.payload.type === "tool.started");
+      timings.toolStarted = Math.round(performance.now() - launch);
       await vi.waitFor(() => expect(fs.existsSync(pidPath)).toBe(true));
+      timings.childStarted = Math.round(performance.now() - launch);
       const pid = Number(fs.readFileSync(pidPath, "utf8"));
       expect(Number.isInteger(pid) && pid > 0).toBe(true);
+      const close = performance.now();
       await server.close();
+      timings.serverClose = Math.round(performance.now() - close);
       expect(fixture.events.find((event) => event.type === "run.finished")).toMatchObject({
         type: "run.finished",
         outcome: "cancelled",
       });
       expect(fixture.events.some((event) => event.type === "tool.completed")).toBe(true);
+      const confirm = performance.now();
       await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+      timings.exitConfirmation = Math.round(performance.now() - confirm);
     } finally {
+      if (process.env.SHANA_WEB_LIFECYCLE_TIMINGS)
+        process.stdout.write(`Web lifecycle timing (ms) ${JSON.stringify(timings)}\n`);
       await server.close();
     }
   });
@@ -195,7 +209,10 @@ describe("Web lifecycle", () => {
     const address = blocker.address();
     if (!address || typeof address === "string") throw new Error("missing blocker address");
     const exit = vi.spyOn(fixture.runtime.controller, "exit");
-    const server = new WebServer(fixture.runtime, { port: address.port });
+    const server = new WebServer(fixture.runtime, {
+      port: address.port,
+      workspacePath: fixture.workspacePath,
+    });
     cleanups.push(() => fixture.cleanup(server));
     try {
       await expect(server.start()).rejects.toThrow();

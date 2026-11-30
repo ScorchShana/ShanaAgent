@@ -1,5 +1,5 @@
 import type { PendingApproval } from "../../core/state.js";
-import type { ApprovalPreview } from "../approval-preview.js";
+import type { ApprovalPreview } from "../../tools/approval-preview.js";
 import { Text, type Component, type MarkdownTheme, type TuiMouseEvent } from "../framework/index.js";
 import { type ConversationItem, type TuiStore } from "../store.js";
 import { UserMessage } from "./UserMessage.js";

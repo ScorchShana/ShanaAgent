@@ -1,4 +1,3 @@
-import type { BusEvent } from "../core/events.js";
 import { encodeServerMessage, type EventMessage, type ServerMessage } from "./protocol.js";
 
 interface ConnectionOptions {
@@ -15,7 +14,7 @@ interface QueuedMessage {
   streamingKey?: string;
 }
 
-export type WebConnectionState = "syncing" | "ready" | "closed";
+export type WebConnectionState = "syncing" | "ready" | "failed" | "closed";
 
 export class WebConnection {
   private currentState: WebConnectionState = "syncing";
@@ -50,22 +49,24 @@ export class WebConnection {
     return this.seq;
   }
 
-  sendControl(message: ServerMessage): void {
-    if (this.currentState === "closed") return;
+  sendControl(message: ServerMessage): boolean {
+    if (this.currentState === "closed") return false;
     const bytes = Buffer.byteLength(encodeServerMessage(message));
     if (bytes > this.maxBytes) {
       this.close(1008, "Message too large");
-      return;
+      return false;
     }
     try {
-      if (!this.send(message)) this.close(1008, "Slow connection");
+      if (this.send(message)) return true;
+      this.close(1008, "Slow connection");
     } catch {
       this.close(1011, "Connection failed");
     }
+    return false;
   }
 
-  publishEvent(event: BusEvent): void {
-    if (this.currentState === "closed") return;
+  publishEvent(event: EventMessage["payload"]): void {
+    if (this.currentState === "closed" || this.currentState === "failed") return;
     const message: EventMessage = {
       v: 1,
       type: "event",
@@ -78,7 +79,7 @@ export class WebConnection {
       event.type === "tool.output.delta"
         ? `${event.runId}:${event.toolCallId}`
         : event.type === "llm.text.delta" || event.type === "llm.thinking.delta"
-          ? `${event.runId}:${event.type}`
+          ? `${event.runId}:${event.turn}:${event.attempt}:${event.type}`
           : undefined;
     if (streamingKey) {
       const previous = this.queue.findIndex((item) => item.streamingKey === streamingKey);
@@ -100,15 +101,26 @@ export class WebConnection {
   }
 
   beginSync(): void {
-    if (this.currentState === "ready") this.currentState = "syncing";
+    if (this.currentState !== "closed") this.currentState = "syncing";
   }
 
-  finishSync(sessionGeneration: number): void {
+  failSync(): void {
+    if (this.currentState !== "syncing") return;
+    this.currentState = "failed";
+    this.queue.length = 0;
+    this.queuedBytes = 0;
+  }
+
+  finishSync(sessionGeneration: number, throughSeq = 0): void {
     if (this.currentState !== "syncing") return;
     this.currentState = "ready";
     for (let index = this.queue.length - 1; index >= 0; index--) {
-      if (this.queue[index]!.sessionGeneration !== sessionGeneration) {
-        this.queuedBytes -= this.queue[index]!.bytes;
+      const item = this.queue[index]!;
+      if (
+        item.sessionGeneration !== sessionGeneration ||
+        (item.message.type === "event" && item.message.seq <= throughSeq)
+      ) {
+        this.queuedBytes -= item.bytes;
         this.queue.splice(index, 1);
       }
     }

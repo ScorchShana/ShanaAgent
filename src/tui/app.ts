@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { loadApprovalPreview, type ApprovalPreview } from "./approval-preview.js";
+import { loadApprovalPreview, type ApprovalPreview } from "../tools/approval-preview.js";
 import {
   Editor,
   Text,

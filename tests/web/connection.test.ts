@@ -21,7 +21,7 @@ describe("WebConnection", () => {
   it("buffers synchronization events and releases them in sequence", () => {
     const { connection, sent } = harness();
     connection.publishEvent({ type: "run.started", runId: "r" });
-    connection.publishEvent({ type: "llm.text.delta", runId: "r", delta: "a" });
+    connection.publishEvent({ type: "llm.text.delta", runId: "r", turn: 1, attempt: 1, delta: "a" });
     expect(sent).toEqual([]);
     connection.finishSync(2);
     expect(sent.map((message) => message.type === "event" && message.seq)).toEqual([1, 2]);
@@ -31,8 +31,8 @@ describe("WebConnection", () => {
   it("drops streaming events under pressure while preserving sequence gaps", () => {
     const { connection, sent } = harness({ maxMessages: 2 });
     connection.publishEvent({ type: "run.started", runId: "r" });
-    connection.publishEvent({ type: "llm.text.delta", runId: "r", delta: "a" });
-    connection.publishEvent({ type: "llm.thinking.delta", runId: "r", delta: "b" });
+    connection.publishEvent({ type: "llm.text.delta", runId: "r", turn: 1, attempt: 1, delta: "a" });
+    connection.publishEvent({ type: "llm.thinking.delta", runId: "r", turn: 1, attempt: 1, delta: "b" });
     connection.finishSync(2);
     const events = sent.filter((message): message is EventMessage => message.type === "event");
     expect(events).toHaveLength(2);
@@ -50,6 +50,18 @@ describe("WebConnection", () => {
     expect(events[0]).toMatchObject({ seq: 2, payload: { type: "tool.output.delta", delta: "latest" } });
   });
 
+  it("keeps separate queued deltas for retries of the same Turn", () => {
+    const { connection, sent } = harness();
+    connection.publishEvent({ type: "llm.text.delta", runId: "r", turn: 2, attempt: 1, delta: "first" });
+    connection.publishEvent({ type: "llm.text.delta", runId: "r", turn: 2, attempt: 2, delta: "retry" });
+    connection.finishSync(2);
+    const events = sent.filter((message): message is EventMessage => message.type === "event");
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { turn: 2, attempt: 1, delta: "first" },
+      { turn: 2, attempt: 2, delta: "retry" },
+    ]);
+  });
+
   it("closes a persistently slow connection instead of growing without bound", () => {
     const { connection, close } = harness({ maxMessages: 1 });
     connection.publishEvent({ type: "run.started", runId: "r1" });
@@ -60,7 +72,13 @@ describe("WebConnection", () => {
 
   it("uses byte limits and discards events from stale Session generations", () => {
     const { connection, sent, close } = harness({ maxBytes: 100 });
-    connection.publishEvent({ type: "llm.text.delta", runId: "r", delta: "x".repeat(200) });
+    connection.publishEvent({
+      type: "llm.text.delta",
+      runId: "r",
+      turn: 1,
+      attempt: 1,
+      delta: "x".repeat(200),
+    });
     connection.finishSync(1);
     expect(sent).toEqual([]);
     expect(close).toHaveBeenCalledWith(1008, "Slow connection");
@@ -74,6 +92,20 @@ describe("WebConnection", () => {
     expect(sent).toEqual([]);
     connection.finishSync(2);
     expect(sent).toHaveLength(1);
+  });
+
+  it("discards queued events on sync failure and resumes from a new barrier", () => {
+    const { connection, sent, close } = harness({ maxMessages: 1 });
+    connection.publishEvent({ type: "run.started", runId: "before-failure" });
+    connection.failSync();
+    connection.publishEvent({ type: "run.started", runId: "during-failure" });
+    connection.publishEvent({ type: "run.started", runId: "still-failed" });
+    expect(connection.getQueuedCount()).toBe(0);
+    expect(close).not.toHaveBeenCalled();
+    connection.beginSync();
+    connection.finishSync(2, connection.getLastSeq());
+    connection.publishEvent({ type: "run.started", runId: "after-recovery" });
+    expect(sent).toMatchObject([{ payload: { runId: "after-recovery" } }]);
   });
 
   it("does not publish after close", () => {

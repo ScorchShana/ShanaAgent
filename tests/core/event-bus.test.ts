@@ -49,14 +49,27 @@ describe("EventBus", () => {
     const bus = new EventBus();
     const received: BusEvent[] = [];
     bus.subscribe((event) => received.push(event));
-    bus.offerDelta({ type: "llm.text.delta", runId: "r1", delta: "Hel" });
-    bus.offerDelta({ type: "llm.text.delta", runId: "r1", delta: "lo" });
-    bus.offerDelta({ type: "llm.thinking.delta", runId: "r1", delta: "think" });
+    bus.offerDelta({ type: "llm.text.delta", runId: "r1", turn: 1, attempt: 1, delta: "Hel" });
+    bus.offerDelta({ type: "llm.text.delta", runId: "r1", turn: 1, attempt: 1, delta: "lo" });
+    bus.offerDelta({ type: "llm.thinking.delta", runId: "r1", turn: 1, attempt: 1, delta: "think" });
     expect(received).toEqual([]);
     bus.flushDeltas();
     expect(received).toEqual([
-      { type: "llm.text.delta", runId: "r1", delta: "Hello" },
-      { type: "llm.thinking.delta", runId: "r1", delta: "think" },
+      { type: "llm.text.delta", runId: "r1", turn: 1, attempt: 1, delta: "Hello" },
+      { type: "llm.thinking.delta", runId: "r1", turn: 1, attempt: 1, delta: "think" },
+    ]);
+  });
+
+  it("不会合并同 Turn 不同 attempt 的 delta", () => {
+    const bus = new EventBus();
+    const received: BusEvent[] = [];
+    bus.subscribe((event) => received.push(event));
+    bus.offerDelta({ type: "llm.text.delta", runId: "r1", turn: 2, attempt: 1, delta: "failed" });
+    bus.offerDelta({ type: "llm.text.delta", runId: "r1", turn: 2, attempt: 2, delta: "retry" });
+    bus.flushDeltas();
+    expect(received).toEqual([
+      { type: "llm.text.delta", runId: "r1", turn: 2, attempt: 1, delta: "failed" },
+      { type: "llm.text.delta", runId: "r1", turn: 2, attempt: 2, delta: "retry" },
     ]);
   });
 
@@ -64,7 +77,7 @@ describe("EventBus", () => {
     const bus = new EventBus();
     const received: BusEvent[] = [];
     bus.subscribe((event) => received.push(event));
-    bus.offerDelta({ type: "llm.text.delta", runId: "r1", delta: "partial" });
+    bus.offerDelta({ type: "llm.text.delta", runId: "r1", turn: 1, attempt: 1, delta: "partial" });
     bus.publish(formal("run.state_changed"));
     expect(received.map((e) => e.type)).toEqual(["llm.text.delta", "run.state_changed"]);
     expect((received[0] as { delta: string }).delta).toBe("partial");
@@ -87,7 +100,7 @@ describe("EventBus", () => {
     const bus = new EventBus();
     const received: BusEvent[] = [];
     bus.subscribe((event) => received.push(event));
-    bus.offerDelta({ type: "llm.text.delta", runId: "r1", delta: "partial" });
+    bus.offerDelta({ type: "llm.text.delta", runId: "r1", turn: 1, attempt: 1, delta: "partial" });
     bus.publishStreaming({ type: "tool.output.delta", runId: "r1", toolCallId: "c1", delta: "out" });
     expect(received.map((e) => e.type)).toEqual(["llm.text.delta", "tool.output.delta"]);
     expect((received[0] as { delta: string }).delta).toBe("partial");

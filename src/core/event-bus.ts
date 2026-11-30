@@ -1,15 +1,21 @@
-import type { BusEvent, FormalEvent, StreamingEvent } from "./events.js";
+import type {
+  BusEvent,
+  FormalEvent,
+  LlmTextDeltaEvent,
+  LlmThinkingDeltaEvent,
+  StreamingEvent,
+  ToolOutputDeltaEvent,
+} from "./events.js";
 
 export type EventListener = (event: BusEvent) => void;
 
-interface BufferedDelta {
-  type: StreamingEvent["type"];
-  runId: string;
-  delta: string;
-}
+type BufferedDelta =
+  | (Omit<LlmTextDeltaEvent | LlmThinkingDeltaEvent, "delta"> & { delta: string })
+  | (Omit<ToolOutputDeltaEvent, "delta"> & { delta: string });
 
 function deltaKey(event: StreamingEvent): string {
-  return `${event.runId}:${event.type}`;
+  if (event.type === "tool.output.delta") return `${event.runId}:tool:${event.toolCallId}`;
+  return `${event.runId}:${event.turn}:${event.attempt}:${event.type}`;
 }
 
 export class EventBus {
@@ -45,7 +51,13 @@ export class EventBus {
     if (buffered) {
       buffered.delta += event.delta;
     } else {
-      this.deltaBuffer.set(key, { type: event.type, runId: event.runId, delta: event.delta });
+      const base = { type: event.type, runId: event.runId, delta: event.delta };
+      this.deltaBuffer.set(
+        key,
+        event.type === "tool.output.delta"
+          ? { ...base, type: event.type, toolCallId: event.toolCallId }
+          : { ...base, type: event.type, turn: event.turn, attempt: event.attempt },
+      );
     }
   }
 
@@ -54,7 +66,22 @@ export class EventBus {
     const pending = [...this.deltaBuffer.values()];
     this.deltaBuffer.clear();
     for (const buffered of pending) {
-      this.broadcast({ type: buffered.type, runId: buffered.runId, delta: buffered.delta } as StreamingEvent);
+      if (buffered.type === "tool.output.delta") {
+        this.broadcast({
+          type: buffered.type,
+          runId: buffered.runId,
+          toolCallId: buffered.toolCallId,
+          delta: buffered.delta,
+        });
+      } else {
+        this.broadcast({
+          type: buffered.type,
+          runId: buffered.runId,
+          turn: buffered.turn,
+          attempt: buffered.attempt,
+          delta: buffered.delta,
+        });
+      }
     }
   }
 

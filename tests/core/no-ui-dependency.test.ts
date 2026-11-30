@@ -70,6 +70,20 @@ it("Web server stays independent of TUI", () => {
   }
 });
 
+it("browser client stays independent of Node, Core, TUI and server implementation", () => {
+  for (const file of sources(path.resolve("src/web/client"))) {
+    const forbidden = imports(fs.readFileSync(file, "utf8")).filter(
+      (specifier) =>
+        specifier.startsWith("node:") ||
+        (specifier.startsWith("../") &&
+          /(?:^|\/)(?:core|llm|sessions|tools|security|tui)(?:\/|$)|(?:^|\/)(?:application|main|server|connection|protocol)\.js$/.test(
+            specifier,
+          )),
+    );
+    expect(forbidden, file).toEqual([]);
+  }
+});
+
 it("application runtime stays independent of TUI and the TUI entry", () => {
   const file = path.resolve("src/application.ts");
   const forbidden = imports(fs.readFileSync(file, "utf8")).filter((specifier) =>

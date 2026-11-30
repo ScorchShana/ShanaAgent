@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import { theme } from "./tui/theme.js";
-import { ProcessTerminal, TuiAltScreen, getKeybindings, getNativeClipboard, setImageTranscoder, type Terminal } from "./tui/framework/index.js";
+import {
+  ProcessTerminal,
+  TuiAltScreen,
+  getKeybindings,
+  getNativeClipboard,
+  setImageTranscoder,
+  type Terminal,
+} from "./tui/framework/index.js";
 import { pathToFileURL } from "node:url";
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -68,9 +75,21 @@ export function renderTui(store: TuiStore, options: { terminal?: Terminal } = {}
       offTranscodeReady();
       const failures: unknown[] = [];
       if (error !== undefined) failures.push(error);
-      try { await store.dispose(); } catch (failure) { failures.push(failure); }
-      try { app?.dispose(); } catch (failure) { failures.push(failure); }
-      try { tui.stop({ preserveScreen: true }); } catch (failure) { failures.push(failure); }
+      try {
+        await store.dispose();
+      } catch (failure) {
+        failures.push(failure);
+      }
+      try {
+        app?.dispose();
+      } catch (failure) {
+        failures.push(failure);
+      }
+      try {
+        tui.stop({ preserveScreen: true });
+      } catch (failure) {
+        failures.push(failure);
+      }
       if (failures.length === 1) rejectExit(failures[0]);
       else if (failures.length > 1) rejectExit(new AggregateError(failures, "Application shutdown failed"));
       else resolveExit();
@@ -187,7 +206,11 @@ export async function createWebApplication(result: BootstrapResult, port: number
   const runtime = await createAgentRuntime(result);
   let server: WebServer | undefined;
   try {
-    server = new WebServer(runtime, { port });
+    server = new WebServer(runtime, {
+      port,
+      workspacePath: result.workspace.path,
+      editMaxFileBytes: result.settings.editMaxFileBytes,
+    });
     await server.start();
     return server;
   } catch (error) {

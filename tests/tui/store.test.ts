@@ -168,6 +168,7 @@ it("receives a delayed streaming delta before the Run ends without a polling tim
   let emit!: () => void;
   let finish!: (value: { outcome: "completed" }) => void;
   const core = controller(async (handle) => {
+    handle.beginAttempt(1, 1);
     emit = () => handle.streamText("live text");
     return new Promise((resolve) => {
       finish = resolve;
@@ -2208,8 +2209,8 @@ it("publishes closing state while managed cleanup is pending", async () => {
 it("associates approval with the latest execution occurrence and clears it after resolution", async () => {
  let phase=0;
  const core=controller(async handle=>{
-   handle.notifyToolStarted("same","bash"); await handle.notifyToolCompleted("same"); phase=1;
-   handle.notifyToolStarted("same","bash");
+   handle.notifyToolStarted("same","bash", 3); await handle.notifyToolCompleted("same"); phase=1;
+   handle.notifyToolStarted("same","bash", 3);
    await handle.requestApproval({toolCallId:"same",toolName:"bash"});
    return {outcome:"completed"};
  });
@@ -2257,7 +2258,7 @@ describe("bash 实时输出展示态", () => {
     const first = new Promise<void>((resolve) => { openFirst = resolve; });
     const second = new Promise<void>((resolve) => { openSecond = resolve; });
     const core = controller(async (handle) => {
-      handle.notifyToolStarted("c1", "bash");
+      handle.notifyToolStarted("c1", "bash", 3);
       handle.streamToolOutput("c1", "line1\n");
       await first;
       handle.streamToolOutput("c1", "line1\nline2\n");
@@ -2283,7 +2284,7 @@ describe("bash 实时输出展示态", () => {
     let open!: () => void;
     const gate = new Promise<void>((resolve) => { open = resolve; });
     const core = controller(async (handle) => {
-      handle.notifyToolStarted("c1", "bash");
+      handle.notifyToolStarted("c1", "bash", 3);
       handle.streamToolOutput("c1", "partial");
       await gate;
       return { outcome: "cancelled" };

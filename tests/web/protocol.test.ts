@@ -12,10 +12,13 @@ function decode(value: unknown): string {
 
 describe("Web protocol v1", () => {
   it("accepts only the whitelisted command shapes", () => {
-    expect(decodeClientMessage(decode({ v: 1, type: "run.cancel", requestId: "r1" }))).toEqual({
+    expect(
+      decodeClientMessage(decode({ v: 1, type: "run.cancel", requestId: "r1", sessionGeneration: 0 })),
+    ).toEqual({
       v: 1,
       type: "run.cancel",
       requestId: "r1",
+      sessionGeneration: 0,
     });
     expect(
       decodeClientMessage(
@@ -47,6 +50,8 @@ describe("Web protocol v1", () => {
     { v: 1, type: "run.cancel" },
     { v: 1, type: "run.cancel", requestId: "bad id" },
     { v: 1, type: "run.cancel", requestId: "r1", payload: {} },
+    { v: 1, type: "run.cancel", requestId: "r1", sessionGeneration: -1 },
+    { v: 1, type: "run.cancel", requestId: "r1", sessionGeneration: "0" },
     { v: 1, type: "prompt.submit", requestId: "r1", payload: { text: "" } },
     { v: 1, type: "prompt.submit", requestId: "r1", payload: { text: "x", extra: true } },
     { v: 1, type: "mode.set", requestId: "r1", payload: { mode: "readonly" } },
@@ -69,8 +74,20 @@ describe("Web protocol v1", () => {
     );
   });
 
+  it("caps History pages at the implemented 200-record limit", () => {
+    const request = (limit: number) => ({
+      v: 1,
+      type: "history.load",
+      requestId: "history",
+      sessionGeneration: 0,
+      payload: { fromRecordSeq: 1, limit },
+    });
+    expect(decodeClientMessage(decode(request(200)))).toMatchObject({ payload: { limit: 200 } });
+    expect(() => decodeClientMessage(decode(request(201)))).toThrow(ProtocolError);
+  });
+
   it("encodes server envelopes without changing audit payloads", () => {
-    const payload = { type: "llm.text.delta", runId: "run-1", delta: "<script>&秘密" };
+    const payload = { type: "llm.text.delta", runId: "run-1", turn: 1, attempt: 1, delta: "<script>&秘密" };
     const raw = encodeServerMessage({
       v: 1,
       type: "event",

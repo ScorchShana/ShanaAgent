@@ -11,7 +11,11 @@ afterEach(async () => {
 
 async function start() {
   const fixture = await makeRuntime();
-  const server = new WebServer(fixture.runtime, { port: 0, token: "security-test-token-0123456789abcdef" });
+  const server = new WebServer(fixture.runtime, {
+    port: 0,
+    token: "security-test-token-0123456789abcdef",
+    workspacePath: fixture.workspacePath,
+  });
   cleanups.push(() => fixture.cleanup(server));
   await server.start();
   return { fixture, server };
@@ -70,6 +74,20 @@ describe("Web transport security", () => {
     expect((await rejectedUpgrade(server, { headers: { Host: "evil.test" } })).status).toBe(403);
     expect((await rejectedUpgrade(server, { headers: { Origin: "https://evil.test" } })).status).toBe(403);
     expect((await rejectedUpgrade(server, { headers: { Origin: "" } })).status).toBe(403);
+  });
+
+  it("selects the public authentication subprotocol without reflecting the token", async () => {
+    const { server } = await start();
+    const socket = new WebSocket(server.webUrl, [AUTH_SUBPROTOCOL, server.token], {
+      headers: { Origin: `http://127.0.0.1:${server.port}` },
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    expect(socket.protocol).toBe(AUTH_SUBPROTOCOL);
+    expect(socket.protocol).not.toContain(server.token);
+    socket.close();
   });
 
   it("allows only one controlling connection", async () => {

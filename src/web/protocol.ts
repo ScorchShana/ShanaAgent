@@ -35,6 +35,11 @@ export class ProtocolError extends Error {
 }
 
 const requestId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const serviceRequest = z.object({ v: z.literal(1), requestId }).strict();
+// A missing generation reaches the command gate so the error can be correlated to the request.
+const sessionRequest = serviceRequest.extend({
+  sessionGeneration: z.number().int().nonnegative().optional(),
+});
 const boundedText = z
   .string()
   .min(1)
@@ -42,17 +47,13 @@ const boundedText = z
     message: "Text is too large",
   });
 const clientRequestSchema = z.discriminatedUnion("type", [
-  z.object({
-    v: z.literal(1),
+  sessionRequest.extend({
     type: z.literal("prompt.submit"),
-    requestId,
     payload: z.object({ text: boundedText }).strict(),
   }),
-  z.object({ v: z.literal(1), type: z.literal("run.cancel"), requestId }).strict(),
-  z.object({
-    v: z.literal(1),
+  sessionRequest.extend({ type: z.literal("run.cancel") }),
+  sessionRequest.extend({
     type: z.literal("approval.resolve"),
-    requestId,
     payload: z
       .object({
         approvalId: z.string().min(1).max(256),
@@ -60,56 +61,64 @@ const clientRequestSchema = z.discriminatedUnion("type", [
       })
       .strict(),
   }),
-  z.object({ v: z.literal(1), type: z.literal("session.new"), requestId }).strict(),
-  z.object({
-    v: z.literal(1),
+  sessionRequest.extend({
+    type: z.literal("approval.preview"),
+    payload: z
+      .object({ approvalId: z.string().min(1).max(256), offset: z.number().int().nonnegative().optional() })
+      .strict(),
+  }),
+  sessionRequest.extend({ type: z.literal("session.new") }),
+  sessionRequest.extend({
     type: z.literal("session.resume"),
-    requestId,
     payload: z
       .object({ workspaceId: z.string().min(1).max(256), sessionId: z.string().min(1).max(256) })
       .strict(),
   }),
-  z.object({ v: z.literal(1), type: z.literal("session.list"), requestId }).strict(),
-  z.object({
-    v: z.literal(1),
+  serviceRequest.extend({ type: z.literal("session.list") }),
+  sessionRequest.extend({
     type: z.literal("model.switch"),
-    requestId,
     payload: z
       .object({ providerId: z.string().min(1).max(256), modelId: z.string().min(1).max(256) })
       .strict(),
   }),
-  z.object({
-    v: z.literal(1),
+  sessionRequest.extend({
     type: z.literal("mode.set"),
-    requestId,
     payload: z.object({ mode: z.enum(["confirm", "auto", "full"]) }).strict(),
   }),
-  z.object({
-    v: z.literal(1),
+  sessionRequest.extend({
     type: z.literal("effort.set"),
-    requestId,
     payload: z.object({ effort: z.enum(["minimal", "low", "medium", "high", "xhigh", "max"]) }).strict(),
   }),
-  z.object({
-    v: z.literal(1),
+  sessionRequest.extend({
     type: z.literal("compact"),
-    requestId,
     payload: z.object({ focus: boundedText.optional() }).strict().optional(),
   }),
-  z.object({ v: z.literal(1), type: z.literal("unknown.acknowledge"), requestId }).strict(),
-  z.object({ v: z.literal(1), type: z.literal("service.exit"), requestId }).strict(),
-  z.object({ v: z.literal(1), type: z.literal("state.resync"), requestId }).strict(),
-  z.object({
-    v: z.literal(1),
+  sessionRequest.extend({ type: z.literal("unknown.acknowledge") }),
+  serviceRequest.extend({ type: z.literal("service.exit") }),
+  serviceRequest.extend({ type: z.literal("state.resync") }),
+  sessionRequest.extend({
     type: z.literal("history.load"),
-    requestId,
     payload: z
       .object({
-        fromRecordSeq: z.number().int().positive().default(1),
-        limit: z.number().int().min(1).max(500).default(200),
+        fromRecordSeq: z.number().int().positive().optional(),
+        beforeRecordSeq: z.number().int().positive().optional(),
+        limit: z.number().int().min(1).max(200).default(200),
       })
       .strict()
+      .refine(
+        ({ fromRecordSeq, beforeRecordSeq }) => fromRecordSeq === undefined || beforeRecordSeq === undefined,
+      )
       .optional(),
+  }),
+  sessionRequest.extend({
+    type: z.literal("history.record"),
+    payload: z
+      .object({
+        recordSeq: z.number().int().positive(),
+        part: z.enum(["record", "priorContent", "image"]),
+        offset: z.number().int().nonnegative(),
+      })
+      .strict(),
   }),
 ]);
 
@@ -145,7 +154,8 @@ export interface SnapshotMessage extends Envelope {
   revision: number;
   sessionGeneration: number;
   throughSeq: number;
-  payload: ControllerSnapshot;
+  workspacePath: string;
+  payload: ControllerSnapshot & { streamingTailOnly?: boolean };
 }
 export interface HistoryMessage extends Envelope {
   type: "history";
@@ -153,10 +163,15 @@ export interface HistoryMessage extends Envelope {
   sessionGeneration: number;
   payload: {
     meta: SessionHistory["meta"] | null;
-    records: SessionHistory["records"];
+    records: import("./history.js").HistoryRecord[];
     warnings: SessionHistory["warnings"];
     fromRecordSeq: number;
     hasMore: boolean;
+    nextFromRecordSeq?: number;
+    nextBeforeRecordSeq?: number;
+    hasOlder?: boolean;
+    partialBeforeRunId?: string;
+    partialBeforeTurnOffset?: number;
   };
 }
 export interface EventMessage extends Envelope {
@@ -164,7 +179,26 @@ export interface EventMessage extends Envelope {
   seq: number;
   revision: number;
   sessionGeneration: number;
-  payload: BusEvent;
+  payload: BusEvent & { occurrence?: number; turn?: number };
+}
+export interface LiveTool {
+  runId: string;
+  toolCallId: string;
+  assistantRecordSeq: number;
+  toolName: string;
+  occurrence: number;
+  turn?: number;
+  liveOutput?: string;
+}
+interface LiveToolsMessage extends Envelope {
+  type: "live.tools";
+  sessionGeneration: number;
+  payload: { tools: LiveTool[] };
+}
+interface SyncStatusMessage extends Envelope {
+  type: "sync.status";
+  sessionGeneration: number;
+  payload: { status: "syncing" } | { status: "failed"; message: string };
 }
 export interface WarningMessage extends Envelope {
   type: "warning";
@@ -185,6 +219,8 @@ export type ServerMessage =
   | SnapshotMessage
   | HistoryMessage
   | EventMessage
+  | LiveToolsMessage
+  | SyncStatusMessage
   | WarningMessage
   | ResultMessage
   | ErrorMessage;
