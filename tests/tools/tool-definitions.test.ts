@@ -25,7 +25,8 @@ function renderedPrompt(name: string): string {
   return raw
     .replaceAll("\r\n", "\n")
     .replaceAll("{editMaxFileBytes}", String(DEFAULT_EDIT_MAX_FILE_BYTES))
-    .replaceAll("{viewImageMaxBytes}", String(DEFAULT_VIEW_IMAGE_MAX_BYTES));
+    .replaceAll("{viewImageMaxBytes}", String(DEFAULT_VIEW_IMAGE_MAX_BYTES))
+    .replaceAll("{shellDescription}", "Uses system Bash.");
 }
 
 function toolCall(name: string, args: Record<string, unknown>) {
@@ -49,10 +50,18 @@ describe("V4 六工具固定 + view_image 条件注册，定义与确认稿一�
     expect(visionRegistry.names().at(-1)).toBe("view_image");
   });
 
-  it("每个工具的 Description 逐字等于 prompts/tools 确认稿（渲染 editMaxFileBytes/viewImageMaxBytes）", () => {
+  it("每个工具的 Description 逐字等于 prompts/tools 确认稿（渲染 settings/shell 占位符）", () => {
     for (const name of TOOL_NAMES) {
       expect(visionRegistry.get(name)!.description).toBe(renderedPrompt(name));
     }
+  });
+
+  it("按平台注入 Bash 实现说明", () => {
+    const windowsRegistry = createToolRegistry("win32", parseSettings(undefined));
+    const windowsDescription = windowsRegistry.get("bash")!.description;
+    expect(windowsDescription).toContain("Uses Git Bash on Windows.");
+    expect(windowsDescription).not.toContain("Linux/WSL");
+    expect(registry.get("bash")!.description).toContain("Uses system Bash.");
   });
 
   it("定义快照（name/description/parameters）与确认稿冻结一致", () => {

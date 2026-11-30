@@ -564,7 +564,7 @@ function createShellTool(shell: ShellDescriptor): RegisteredTool {
         command: {
           type: "string",
           minLength: 1,
-          description: "Bash command to run in the workspace root.",
+          description: "Bash command to run.",
         },
         timeout: {
           type: "integer",
@@ -629,7 +629,11 @@ export function createToolRegistry(
       ...tool,
       description: prompts.tools[tool.name]!
         .replaceAll("{editMaxFileBytes}", String(settings.editMaxFileBytes))
-        .replaceAll("{viewImageMaxBytes}", String(settings.viewImageMaxBytes)),
+        .replaceAll("{viewImageMaxBytes}", String(settings.viewImageMaxBytes))
+        .replaceAll(
+          "{shellDescription}",
+          platform === "win32" ? "Uses Git Bash on Windows." : "Uses system Bash.",
+        ),
     })),
   );
 }
