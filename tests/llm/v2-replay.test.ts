@@ -129,7 +129,11 @@ describe("SDK v2 replay", () => {
       properties: { timeout: { default: 120, minimum: 1, maximum: 1200 } },
     });
     expect((payload.messages as { role: string; content?: string }[])[0]).toMatchObject({ role: "system" });
-    expect((payload.messages as { content?: string }[])[0]?.content).toContain("<core_rules>");
+    const system = (payload.messages as { content?: string }[])[0]?.content ?? "";
+    expect(system).toContain("<agent>\nYou are a coding agent.");
+    expect(system).toContain("</agent>\n\n<instruction_priority>");
+    expect(system).toContain("</instruction_priority>\n\n<core_rules>");
+    expect(system).toContain("</core_rules>\n\n<decision_rules>");
     expect(JSON.stringify(payload)).not.toContain("rawArguments");
   });
   it("rejects synthesized or dropped SDK history rather than accepting empty objects", () => {
