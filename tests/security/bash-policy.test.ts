@@ -116,6 +116,198 @@ describe("Bash 命令效果", () => {
   });
 });
 
+describe("扩展只读命令", () => {
+  it.each([
+    "nl -ba a.txt",
+    "tac a.txt",
+    "fold -w 20 a.txt",
+    "fmt -w 20 a.txt",
+    "paste -d , a.txt b.txt",
+    "comm a.txt b.txt",
+    "join a.txt b.txt",
+    "basename docs/guide.md",
+    "dirname docs/guide.md",
+    "seq 1 5",
+    "file a.txt",
+    "stat a.txt",
+    "stat -c %s a.txt",
+    "realpath a.txt",
+    "readlink a.txt",
+    "od -An -tx1 a.txt",
+    "xxd a.txt",
+    "base64 a.txt",
+    "base64 -d a.txt",
+    "md5sum a.txt",
+    "sha1sum a.txt",
+    "cksum a.txt",
+    "cat -",
+    "wc -",
+    "head -",
+    "tail -",
+    "grep -nF -- TODO -",
+    "nl -",
+    "tac -",
+    "paste -d , - -",
+    "comm - -",
+    "join - -",
+    "file -",
+    "stat -",
+    "sed -n '1,5p' a.txt",
+    "sed '1,5d' a.txt",
+    "sed -n '1,5p'",
+    "rg TODO a.txt",
+    "rg -n -i TODO docs",
+    "rg -g '*.txt' TODO .",
+    "rg '--glob=*.txt' TODO .",
+    "rg --max-depth 2 TODO docs",
+    "rg --color never TODO docs",
+    "rg -- TODO docs",
+    "rg TODO -- docs",
+    "rg TODO -",
+  ])("只读 %s", async (command) => {
+    expect((await analyze(command, "confirm")).decision).toBe("allow");
+    expect((await analyze(command)).decision).toBe("allow");
+  });
+
+  it.each([
+    "nl a.txt > out",
+    "tac a.txt | tee out",
+    "fold -w 20 a.txt >> out",
+    "paste a.txt b.txt > out",
+    "file a.txt > out",
+    "stat -c %s a.txt > out",
+    "base64 a.txt | tee out",
+    "md5sum a.txt > out",
+    "sed -n '1,5p' a.txt > out",
+    "sed '1,5d' a.txt | tee out",
+    "rg TODO a.txt > out",
+    "sed -i '1,5d' a.txt",
+    "sed -n -i '1,5p' a.txt",
+    "sed -i '1,5d' a.txt > out",
+    "sed -i '1,5d' a.txt | tee out",
+    "printf '%s\\n' x > a.txt && cat a.txt",
+    "cat a.txt; printf '%s\\n' x > a.txt",
+  ])("区内写入 %s", async (command) => {
+    expect((await analyze(command)).decision).toBe("allow");
+    expect((await analyze(command, "confirm")).decision).toBe("ask");
+  });
+
+  it.each([
+    "nl -n ln a.txt",
+    "tac -b a.txt",
+    "fold -w x a.txt",
+    "fmt -w",
+    "paste -d ab a.txt b.txt",
+    "comm a.txt",
+    "join a.txt",
+    "seq 1 x",
+    "file -m a.txt a.txt",
+    "stat -L a.txt",
+    "realpath ../a.txt",
+    "readlink -f a.txt",
+    "od -j 1 a.txt",
+    "xxd -r a.txt",
+    "base64 --wrap=0 a.txt",
+    "sed -e '1,5d' a.txt",
+    "sed -f script.sed a.txt",
+    "sed -n '1,5p' ../a.txt",
+    "sed -i.bak '1,5d' a.txt",
+    "sed --in-place '1,5d' a.txt",
+    "sed -i '1,5s/x/y/' a.txt",
+    "sed -i '1,5w out' a.txt",
+    "sed -i '1e touch pwned' a.txt",
+    "sed -i '1r ../secret' a.txt",
+    "sed -i '1,5d' absent",
+    "sed -i '1,5d' a.txt b.txt",
+    "sed -i '1,5d' ../a.txt",
+    "cat a.txt > a.txt",
+    "cat a.txt | tee a.txt",
+    "cp a.txt a.txt",
+    "sed -i '1,5d' a.txt > a.txt",
+    "sed -i '1,5d' a.txt | tee a.txt",
+    "rg --pre cat TODO a.txt",
+    "rg -L TODO .",
+    "rg --hidden TODO .",
+    "rg --no-ignore TODO .",
+    "rg --pager cat TODO a.txt",
+    "rg -f patterns.txt TODO a.txt",
+    "rg --files",
+    "rg TODO ../a.txt",
+    "rg --max-depth x TODO docs",
+    "rg --color sometimes TODO docs",
+    "rg -g",
+  ])("人工 %s", async (command) => {
+    expect((await analyze(command)).decision).toBe("ask");
+  });
+});
+
+describe("sed 受限 in-place 替换", () => {
+  it("拒绝 .git 目标", async () => {
+    await fs.mkdir(path.join(root, ".git"));
+    await fs.writeFile(path.join(root, ".git", "config"), "x");
+    expect((await analyze("sed -i '1,5d' .git/config")).decision).toBe("ask");
+  });
+
+  it("拒绝指向区内目录的 .git 别名", async () => {
+    const inside = path.join(root, "inside");
+    await fs.mkdir(inside);
+    await fs.symlink(inside, path.join(root, ".git"), process.platform === "win32" ? "junction" : "dir");
+    expect((await analyze("touch .git/config")).decision).toBe("ask");
+  });
+
+  it("拒绝硬链接目标", async () => {
+    await fs.link(path.join(root, "a.txt"), path.join(root, "hard.txt"));
+    expect((await analyze("sed -i '1,5d' hard.txt")).decision).toBe("ask");
+  });
+
+  it.skipIf(process.platform === "win32")("拒绝符号链接目标", async () => {
+    await fs.symlink(path.join(root, "b.txt"), path.join(root, "link.txt"));
+    expect((await analyze("sed -i '1,5d' link.txt")).decision).toBe("ask");
+  });
+
+  it("复验 in-place 目标文件身份", async () => {
+    const result = await analyze("sed -i '1,5d' a.txt");
+    expect(result.decision).toBe("allow");
+    await fs.rename(path.join(root, "a.txt"), path.join(root, "old.txt"));
+    await fs.writeFile(path.join(root, "a.txt"), "replacement");
+    if (result.decision === "allow") await expect(result.revalidate()).rejects.toThrow("Path target changed");
+  });
+
+  it("复验 in-place 目标硬链接数", async () => {
+    const result = await analyze("sed -i '1,5d' a.txt");
+    expect(result.decision).toBe("allow");
+    await fs.link(path.join(root, "a.txt"), path.join(root, "hard.txt"));
+    if (result.decision === "allow") await expect(result.revalidate()).rejects.toThrow("Path target changed");
+  });
+
+  it.skipIf(process.platform === "win32")("复验 in-place 目标未变成符号链接", async () => {
+    const result = await analyze("sed -i '1,5d' a.txt");
+    expect(result.decision).toBe("allow");
+    await fs.rename(path.join(root, "a.txt"), path.join(root, "b.txt"));
+    await fs.symlink(path.join(root, "b.txt"), path.join(root, "a.txt"));
+    if (result.decision === "allow") await expect(result.revalidate()).rejects.toThrow("Path target changed");
+  });
+});
+
+describe("rg 边界", () => {
+  it("允许当前 PATH 中工作区外的 rg", async () => {
+    expect((await analyze("rg TODO a.txt")).decision).toBe("allow");
+  });
+
+  it.skipIf(process.platform === "win32")("拒绝工作区内的同名可执行文件", async () => {
+    await fs.writeFile(path.join(root, "rg"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    vi.stubEnv("PATH", root + path.delimiter + process.env.PATH);
+    expect((await analyze("rg TODO a.txt")).decision).toBe("ask");
+  });
+
+  it("拒绝外部配置注入", async () => {
+    vi.stubEnv("RIPGREP_CONFIG_PATH", path.join(root, "rgconfig"));
+    expect((await analyze("rg TODO a.txt")).decision).toBe("ask");
+    vi.stubEnv("MAGIC", path.join(root, "magic"));
+    expect((await analyze("file a.txt")).decision).toBe("ask");
+  });
+});
+
 describe("ls 通配符（仅列名字/元数据）", () => {
   it.each(["ls *.md", "ls docs/*", "ls .*", "ls docs/*.md", "ls *.nomatch", "ls a?b"])(
     "只读放行 %s",
@@ -145,7 +337,11 @@ describe("ls 通配符（仅列名字/元数据）", () => {
   it("匹配项是指向区外的符号链接时放行（ls 只读链接本体）", async () => {
     const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-bash-glob-external-"));
     try {
-      await fs.symlink(external, path.join(root, "linked"), process.platform === "win32" ? "junction" : "dir");
+      await fs.symlink(
+        external,
+        path.join(root, "linked"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
       expect((await analyze("ls *")).decision).toBe("allow");
     } finally {
       await fs.rm(external, { recursive: true, force: true });

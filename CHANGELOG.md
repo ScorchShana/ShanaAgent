@@ -6,6 +6,7 @@
 
 - **新增**：三态审批模式 `confirm / auto / full`（每 Session 持久化，缺省 auto）。confirm 逐次审批区外读取（skills 只读豁免）、所有 write/edit 和所有 bash。auto 直接放行区内 write/edit，逐次审批区外写入，并使用 Bash 会话授权与本地保守 analyzer 判定 Bash 调用。full 免除审批，保留路径复验、UTF-8、限额与取消边界。使用 `/mode [confirm|auto|full]` 查询或切换，Run 起点冻结模式，状态栏显示当前模式。
 - **变更**：`/mode confirm` 取代 `/mode readonly`，原来由模式直接拒绝的工具调用改为逐次询问。旧 v6 Session 的 `readonly` 元数据在持锁打开时迁移为 `confirm`，历史记录保留。
+- **新增**：Bash 自动审批补充常用只读命令（`nl`、`tac`、`fold`、`fmt`、`paste`、`comm`、`join`、`basename`、`dirname`、`seq`、`file`、`stat`、`realpath`、`readlink`、`od`、`xxd`、`base64`、`md5sum`、`sha1sum`、`cksum`），并支持这些命令通过 `>`、`>>`、`tee` 在 `auto` 下写入工作区。`sed` 仅放行数值地址 `p`/`d` 的输出形式，以及无备份、单文件、非符号链接、单硬链接、非 `.git` 的受限 `sed -i`；启动前复验文件身份。同一命令或同一管道内对同一路径既读又写（如 `cat a.txt > a.txt`、`sed -i ... > a.txt`）转为人工，`.git` 同时按词法路径和真实路径拒绝。`rg` 放行安全选项与区内搜索根，可解析到任意工作区外的 `rg`/`rg.exe`，但拒绝预处理执行、跟随符号链接、外部配置注入和工作区内同名可执行文件。`sort`、`find`、`awk`、`jq`、`du` 等仍人工审批。Session Schema 零变更。
 - **移除**：辅助决策模型子系统整体删除（decision-service / decision-model-config-store / `prompts/decision.md` / 生命周期探测）。`~/.shana/decision-model.json` 不再读取，用户文件保留不动。会话授权收缩为仅 bash 精确命令字符串——文件工具"本会话允许"不再产生授权（auto 区内写本就免审批，区外写逐次人工不可豁免）。
 - **破坏性变更**：Session 格式升级 v5 → v6（meta `autoDecisionEnabled` 布尔替换为可选 `approvalMode` 枚举，缺省 auto）。v2–v5 Session 不再可读（文件保留不删除，列表跳过），不迁移、不降级。**勿混跑新旧版本**：旧版二进制无法读取 v6 Session。
 - **破坏性变更**：`settings.json` 移除 `decisionTimeoutMs`。严格未知键拒绝保留：旧 settings 含该键将启动失败（报"未知字段"），**迁移方法：从 settings.json 删除该键**。

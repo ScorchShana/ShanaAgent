@@ -69,7 +69,7 @@ function checkEnvironment() {
   check(
     !Object.keys(process.env).some(
       (k) =>
-        /^(BASH_ENV$|ENV$|BASH_FUNC_|SHELLOPTS$|BASHOPTS$|CDPATH$|LD_|DYLD_|GCONV_PATH$|LOCPATH$|SSH_CLIENT$|SSH_CONNECTION$|POSIXLY_CORRECT$|BASH_XTRACEFD$|GLOBIGNORE$|GREP_OPTIONS$|SIMPLE_BACKUP_SUFFIX$|VERSION_CONTROL$)/i.test(
+        /^(BASH_ENV$|ENV$|BASH_FUNC_|SHELLOPTS$|BASHOPTS$|CDPATH$|LD_|DYLD_|GCONV_PATH$|LOCPATH$|SSH_CLIENT$|SSH_CONNECTION$|POSIXLY_CORRECT$|BASH_XTRACEFD$|GLOBIGNORE$|GREP_OPTIONS$|SIMPLE_BACKUP_SUFFIX$|VERSION_CONTROL$|RIPGREP_CONFIG_PATH$|MAGIC$)/i.test(
           k,
         ) && process.env[k],
     ),
@@ -89,6 +89,9 @@ export const analyzeBash: BashCommandAnalyzer = async (
   const executables = new Map<string, string>();
   const windowsPaths = new Map<string, string>();
   const commands = new Map<string, Set<string>>();
+  const effects: { real: string; read: boolean; write: boolean; command?: Node; pipeline?: Node }[] = [];
+  let activeCommand: Node | undefined;
+  let activePipeline: Node | undefined;
   try {
     checkEnvironment();
     check(
@@ -113,7 +116,12 @@ export const analyzeBash: BashCommandAnalyzer = async (
     );
     validateGaps(root);
     let cwd = policy.workspaceRoot;
-    function inspect(raw: string, kinds: Kind[], write = false): { absolute: string; kind: Kind } {
+    function inspect(
+      raw: string,
+      kinds: Kind[],
+      write = false,
+      inPlace = false,
+    ): { absolute: string; kind: Kind; real: string } {
       check(raw && raw !== "-" && !raw.includes("\\") && !raw.split("/").includes(".."));
       if (policy.platform === "win32")
         check(
@@ -124,28 +132,50 @@ export const analyzeBash: BashCommandAnalyzer = async (
       const snapshot = () => {
         const target = policy.resolve(absolute);
         check(target.insideWorkspace && !target.danglingSymlink);
+        if (inPlace) check(!target.isSymlink);
         const stat = target.exists ? fs.statSync(target.realPath) : undefined;
         check(!stat || stat.isFile() || stat.isDirectory());
         const kind: Kind = !stat ? "missing" : stat.isFile() ? "file" : "dir";
         check(kinds.includes(kind));
         if (write) {
-          check(mode === "auto" && !target.realPath.split(path.sep).some((p) => p.toLowerCase() === ".git"));
+          check(
+            mode === "auto" &&
+              !absolute.split(path.sep).some((p) => p.toLowerCase() === ".git") &&
+              !target.realPath.split(path.sep).some((p) => p.toLowerCase() === ".git"),
+          );
           if (kind === "file") check(stat?.nlink === 1);
+          if (inPlace)
+            check(
+              kind === "file" && !target.isSymlink && stat && stat.nlink === 1 && (stat.mode & 0o6000) === 0,
+            );
         }
-        return { real: target.realPath, kind };
+        const identity = (value: fs.Stats | undefined) =>
+          inPlace && value ? [value.dev, value.ino, value.mode, value.nlink] : undefined;
+        return { real: target.realPath, kind, identity: identity(stat) };
       };
       const initial = snapshot();
       (write ? writePaths : readPaths).add(initial.real);
+      effects.push({
+        real: initial.real,
+        read: !write || inPlace,
+        write,
+        command: activeCommand,
+        pipeline: activePipeline,
+      });
       if (policy.platform === "win32") windowsPaths.set(absolute, initial.real);
       checks.push(async () => {
         try {
           const next = snapshot();
-          check(next.real === initial.real && next.kind === initial.kind);
+          check(
+            next.real === initial.real &&
+              next.kind === initial.kind &&
+              JSON.stringify(next.identity) === JSON.stringify(initial.identity),
+          );
         } catch {
           throw new PathTargetChangedError();
         }
       });
-      return { absolute, kind: initial.kind };
+      return { absolute, kind: initial.kind, real: initial.real };
     }
     // ls 通配符操作数：不逐匹配展开（避免匹配项竞态），只校验字面前缀目录。
     // 匹配项是指向区外的符号链接时也放行：ls 无 -L/-H 只 lstat/readlink 链接本体。
@@ -184,7 +214,7 @@ export const analyzeBash: BashCommandAnalyzer = async (
           explicit = true;
           continue;
         }
-        if (!explicit && arg.startsWith("-")) {
+        if (!explicit && arg.startsWith("-") && arg !== "-") {
           check(options.test(arg));
           continue;
         }
@@ -194,6 +224,19 @@ export const analyzeBash: BashCommandAnalyzer = async (
     }
     const neverOption = /^(?!)$/;
     async function visit(node: Node, canCd: boolean): Promise<void> {
+      const previousCommand = activeCommand;
+      const previousPipeline = activePipeline;
+      if (node.type === "pipeline") activePipeline = node;
+      if (node.type === "redirected_statement" || (node.type === "command" && !activeCommand))
+        activeCommand = node;
+      try {
+        await visitNode(node, canCd);
+      } finally {
+        activeCommand = previousCommand;
+        activePipeline = previousPipeline;
+      }
+    }
+    async function visitNode(node: Node, canCd: boolean): Promise<void> {
       check(!node.hasError && !node.isMissing);
       const c = node.children;
       switch (node.type) {
@@ -254,11 +297,26 @@ export const analyzeBash: BashCommandAnalyzer = async (
         case "printf":
           check(args[0] === "%s" || args[0] === "%s\\n");
           return;
+        case "basename":
+        case "dirname": {
+          const files = operands(args, neverOption);
+          check(files.length >= 1);
+          return;
+        }
+        case "seq":
+          check(args.length >= 1 && args.length <= 3 && args.every((arg) => /^[+-]?\d+$/.test(arg)));
+          return;
         case "cat":
-          paths(operands(args, /^-[nb]+$/));
+          paths(operands(args, /^-[nb]+$/).filter((file) => file !== "-"));
           return;
         case "wc":
-          paths(operands(args, /^-[lcwm]+$/));
+          paths(operands(args, /^-[lcwm]+$/).filter((file) => file !== "-"));
+          return;
+        case "nl":
+          paths(operands(args, /^-ba$/).filter((file) => file !== "-"));
+          return;
+        case "tac":
+          paths(positional().filter((file) => file !== "-"));
           return;
         case "head":
         case "tail": {
@@ -272,10 +330,55 @@ export const analyzeBash: BashCommandAnalyzer = async (
               check(value !== undefined && /^\+?\d+$/.test(value));
               continue;
             }
-            check(!arg.startsWith("-"));
+            check(arg === "-" || !arg.startsWith("-"));
             files.push(arg);
           }
-          paths(files);
+          paths(files.filter((file) => file !== "-"));
+          return;
+        }
+        case "fold":
+        case "fmt": {
+          const files: string[] = [];
+          for (let i = 0; i < args.length; i++) {
+            const arg = args[i]!;
+            if (arg === "-w") {
+              const value = args[++i];
+              check(value !== undefined && /^\d+$/.test(value));
+              continue;
+            }
+            if (name === "fold" && arg === "-s") continue;
+            check(arg === "-" || !arg.startsWith("-"));
+            files.push(arg);
+          }
+          paths(files.filter((file) => file !== "-"));
+          return;
+        }
+        case "paste": {
+          const files: string[] = [];
+          for (let i = 0; i < args.length; i++) {
+            const arg = args[i]!;
+            if (arg === "-d") {
+              const value = args[++i];
+              check(value !== undefined && (value.length === 1 || value === "\\t" || value === "\\n"));
+              continue;
+            }
+            if (arg === "-s") continue;
+            check(arg === "-" || !arg.startsWith("-"));
+            files.push(arg);
+          }
+          paths(files.filter((file) => file !== "-"));
+          return;
+        }
+        case "comm": {
+          const files = operands(args, /^-[123]+$/);
+          check(files.length === 2);
+          paths(files.filter((file) => file !== "-"));
+          return;
+        }
+        case "join": {
+          const files = positional();
+          check(files.length === 2);
+          paths(files.filter((file) => file !== "-"));
           return;
         }
         case "ls": {
@@ -290,7 +393,121 @@ export const analyzeBash: BashCommandAnalyzer = async (
           const files = operands(args, /^-[nFi]+$/);
           // files[0] 恒为模式；无文件操作数时读 stdin（执行器 stdin ignore → EOF，无副作用）。
           check(files.length >= 1);
-          paths(files.slice(1));
+          paths(files.slice(1).filter((file) => file !== "-"));
+          return;
+        }
+        case "sed": {
+          let inPlace = false;
+          let script: string | undefined;
+          const files: string[] = [];
+          for (const arg of args) {
+            if (arg === "-i") {
+              check(!inPlace);
+              inPlace = true;
+              continue;
+            }
+            if (arg === "-n") continue;
+            check(arg === "-" || !arg.startsWith("-"));
+            if (script === undefined) {
+              script = arg;
+              continue;
+            }
+            files.push(arg);
+          }
+          check(script !== undefined && /^(?:\d+(?:,\d+)?)?[pd]$/.test(script));
+          if (inPlace) {
+            check(files.length === 1 && files[0] !== "-");
+            const target = inspect(files[0]!, ["file"], true, true);
+            readPaths.add(target.real);
+          } else {
+            paths(files.filter((file) => file !== "-"));
+          }
+          return;
+        }
+        case "rg": {
+          const flags = new Set([
+            "-n",
+            "-i",
+            "-F",
+            "-w",
+            "-v",
+            "-c",
+            "-l",
+            "-H",
+            "-h",
+            "-I",
+            "--line-number",
+            "--ignore-case",
+            "--fixed-strings",
+            "--word-regexp",
+            "--invert-match",
+            "--count",
+            "--files-with-matches",
+            "--with-filename",
+            "--no-filename",
+            "--heading",
+            "--no-heading",
+            "--color=never",
+            "--no-config",
+          ]);
+          const valueOptions = new Set([
+            "-g",
+            "--glob",
+            "-t",
+            "--type",
+            "-T",
+            "--type-not",
+            "-m",
+            "--max-count",
+            "-A",
+            "--after-context",
+            "-B",
+            "--before-context",
+            "-C",
+            "--context",
+            "--max-depth",
+            "--color",
+          ]);
+          const numericOptions = new Set([
+            "-m",
+            "--max-count",
+            "-A",
+            "--after-context",
+            "-B",
+            "--before-context",
+            "-C",
+            "--context",
+            "--max-depth",
+          ]);
+          let pattern: string | undefined;
+          const roots: string[] = [];
+          let options = true;
+          for (let i = 0; i < args.length; i++) {
+            const arg = args[i]!;
+            if (options && arg === "--") {
+              options = false;
+              continue;
+            }
+            if (options && arg.startsWith("-") && arg !== "-") {
+              if (flags.has(arg) || /^-[nFiwvcHhI]+$/.test(arg)) continue;
+              const equals = arg.indexOf("=");
+              const option = equals >= 0 ? arg.slice(0, equals) : arg;
+              check(valueOptions.has(option));
+              const value = equals >= 0 ? arg.slice(equals + 1) : args[++i];
+              check(value !== undefined && value.length > 0);
+              if (numericOptions.has(option)) check(/^\d+$/.test(value));
+              if (option === "--color") check(["never", "auto", "always", "ansi"].includes(value));
+              continue;
+            }
+            if (pattern === undefined) {
+              check(arg.length > 0);
+              pattern = arg;
+            } else {
+              roots.push(arg);
+            }
+          }
+          check(pattern !== undefined);
+          for (const root of roots.length ? roots : ["."]) if (root !== "-") inspect(root, ["file", "dir"]);
           return;
         }
         case "diff":
@@ -300,12 +517,54 @@ export const analyzeBash: BashCommandAnalyzer = async (
           paths(files);
           return;
         }
+        case "md5sum":
+        case "sha1sum":
         case "sha256sum":
-          paths(positional());
+        case "cksum":
+          paths(positional().filter((file) => file !== "-"));
           return;
         case "test":
           check(args.length === 2 && args[0] === "-f");
           inspect(args[1]!, ["file", "missing"]);
+          return;
+        case "file":
+          paths(
+            operands(args, /^-b$/).filter((file) => file !== "-"),
+            ["file", "dir"],
+          );
+          return;
+        case "stat": {
+          const files: string[] = [];
+          for (let i = 0; i < args.length; i++) {
+            const arg = args[i]!;
+            if (arg === "-c") {
+              check(args[++i] !== undefined);
+              continue;
+            }
+            check(arg === "-" || !arg.startsWith("-"));
+            files.push(arg);
+          }
+          paths(
+            files.filter((file) => file !== "-"),
+            ["file", "dir", "missing"],
+          );
+          return;
+        }
+        case "realpath":
+        case "readlink":
+          paths(
+            positional().filter((file) => file !== "-"),
+            ["file", "dir", "missing"],
+          );
+          return;
+        case "od":
+          paths(operands(args, /^(?:-An|-tx1|-v)$/).filter((file) => file !== "-"));
+          return;
+        case "xxd":
+          paths(positional().filter((file) => file !== "-"));
+          return;
+        case "base64":
+          paths(operands(args, /^-d$/).filter((file) => file !== "-"));
           return;
         case "cut":
           check(
@@ -370,6 +629,16 @@ export const analyzeBash: BashCommandAnalyzer = async (
       }
     }
     await visit(root, true);
+    // Redirections open before the command and pipeline stages run concurrently.
+    for (let i = 0; i < effects.length; i++) {
+      for (let j = i + 1; j < effects.length; j++) {
+        const a = effects[i]!;
+        const b = effects[j]!;
+        if (a.real !== b.real) continue;
+        if ((a.command && a.command === b.command) || (a.pipeline && a.pipeline === b.pipeline))
+          check(!(a.read && b.write) && !(b.read && a.write));
+      }
+    }
     const shell = shellExecutable ?? detectShell(policy.platform).executable;
     async function checkCommands() {
       const windows = policy.platform === "win32";
@@ -436,7 +705,23 @@ export const analyzeBash: BashCommandAnalyzer = async (
           const kind = lines[i++],
             resolved = lines[i++];
           if (kind === "builtin") check(resolved === name);
-          else
+          else if (name === "rg") {
+            check(kind === "file" && resolved !== undefined);
+            const native = windows
+              ? (
+                  await promisify(execFile)(
+                    path.resolve(path.dirname(shell), "../usr/bin/cygpath.exe"),
+                    ["-am", resolved],
+                    { cwd: policy.workspaceRoot, timeout: 3000, windowsHide: true },
+                  )
+                ).stdout.trimEnd()
+              : resolved;
+            check(
+              path.isAbsolute(native) &&
+                path.basename(native).toLowerCase() === (windows ? "rg.exe" : "rg") &&
+                !policy.isInside(fs.realpathSync(native)),
+            );
+          } else
             check(
               kind === "file" &&
                 ["/bin/", "/usr/bin/", ...(windows ? ["/mingw64/bin/", "/ucrt64/bin/"] : [])].some(
