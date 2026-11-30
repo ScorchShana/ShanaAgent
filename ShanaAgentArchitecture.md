@@ -174,6 +174,7 @@ System Prompt (<agent> + <core_rules>) + <environment> + <project_instructions>
 │   ├── security/                 # permissions / approval-manager / bash-policy / path-policy
 │   ├── sessions/                 # session-store / records / recovery / compaction-store
 │   ├── web/                      # 本机 HTTP/WebSocket、协议、连接与同步（不依赖 tui）
+│   │   └── client/               # 原生 TS 浏览器客户端、协议契约与会话同步（不依赖 Node/Core/TUI）
 │   └── tui/                      # app / store / theme / approval-preview / syntax-highlight
 │       ├── framework/            # 内置 shana-tui、native 与许可
 │       └── components/           # Conversation / AssistantMessage / UserMessage / SystemMessage / SkillMessage

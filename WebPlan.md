@@ -1,8 +1,8 @@
 # WebPlan：ShanaAgent 网页端与移动端接入
 
-> 状态：方案已分析，尚未实施。本文是后续实现的权威交接计划，不构成对架构红线的自动修改。
+> 状态：阶段 0–1、阶段 2 首条本机浏览器纵切、2026-11-25 展示/命令/会话栏修复及真实 Provider 可见浏览器走查、2026-11-26 工具实时可见与 Run 级响应块修复、2026-11-30 Web 异常状态机修复已完成；完整网页 MVP、TUI 共享投影迁移、局域网与移动阶段尚未完成。本文是后续实现的权威交接计划，不构成对架构红线的自动修改。
 > 目标：保留现有 TUI 与 Core，新增本地 Web 前端；后续支持手机通过局域网、TLS 与设备配对访问。
-> 当前会话只新增本文件，未修改生产代码、未安装依赖、未运行构建或测试。
+> 当前实现以代码与 §21 验证记录为准；fake ModelService 的浏览器验证不等于真实 Provider 验收。
 
 ## 1. 目标与非目标
 
@@ -44,6 +44,8 @@
 | D11  | 原始 Markdown 原样进入 Session；清洗后的 HTML 只存在于浏览器渲染结果。                     |
 | D12  | 错误与告警在 Web 边界脱敏；工具调用参数沿用现有审计契约，不额外改写。                      |
 | D13  | 运行时不依赖 CDN、远程字体、分析平台或云消息中转；既有 Provider 请求与 Bash 联网能力不变。 |
+| D14  | Web 首屏显示最近的 Run，向上滚动时按需加载更早历史。                                     |
+| D15  | Web 端批准 `write` / `edit` 前，当前审批项的 Diff 预览必须成功，页面与 Web Adapter 均校验。 |
 
 ## 3. 当前代码基础
 
@@ -56,7 +58,7 @@
 
 ### 已知传输语义
 
-1. `llm.text.delta` / `llm.thinking.delta` 会按 `runId:type` 合并，只用于即时展示。
+1. `llm.text.delta` / `llm.thinking.delta` 按 `runId + turn + attempt + type` 合并，只用于即时展示；`llm.attempt.finished` 标记 Attempt 终态。
 2. `tool.output.delta.delta` 是最新输出尾快照，整体替换，不能拼接。
 3. Controller 快照中的 `accumulatedText`、`accumulatedThinking` 与 `streamingAttempts` 才是权威完整值。
 4. 事件没有持久序号、持久队列或断线补发。
@@ -149,10 +151,10 @@ src/presentation/            # 仅在需要共享 TUI/Web 投影时新增，须�
 推荐最终形态：
 
 ```bash
-shana web --port 7373 --open
+shana web --port 7373
 ```
 
-具体入口是 `shana web` 子命令还是独立 `shana-web` bin，列为实施前待裁决项。
+当前 CLI 不支持 `--open`，也不会自动打开浏览器；启动后手动访问终端输出的本机地址。如需自动打开，须单独裁决并实现。
 
 启动顺序：
 
@@ -230,6 +232,7 @@ shana web --port 7373 --open
 - 消息节点按稳定 ID 索引；delta 只更新当前消息，不重建整个历史列表。
 - 使用 `requestAnimationFrame` 合并高频更新。
 - 只有用户位于底部附近时自动跟随；用户上滚后不强制跳回底部。
+- 首屏默认显示最近 5 个 Run。上滚加载旧页时保持当前可见消息及其像素偏移，具体同步与分页见 §22.15。
 - 草稿、展开状态、滚动和选择器选中项属于前端本地状态。
 
 ### 会话投影
@@ -293,11 +296,12 @@ Web 不得复制一套 aborted/unknown/compaction 判据。抽取或共享纯函
 ## 10. Diff 与图片
 
 - 待审批 Diff：浏览器只能按 `approvalId` 请求；Node 从 pending approval 派生路径并读取当前磁盘。
+- `write` / `edit` 的 Diff 预览成功后方可批准。加载中和失败时仍可拒绝或取消 Run，失败后可重试预览。连接和审批代次校验见 §22.15。
 - 不提供接受任意路径的预览接口。
 - 历史 Diff：使用记录中的 `priorContent` 重建，不读当前磁盘。
 - 待审批预览不等于执行结果，也不得进入模型可见 ToolResult。
 - 图片保留原 base64 于 Session；浏览器使用 data URL/blob，不使用 kitty/iTerm 协议。
-- 移动阶段历史图片按需加载，首次连接不全量传输所有 base64。
+- 历史图片随页提供元数据，展开时按需传输内容，见 §22.15。
 
 ## 11. 本机安全
 
@@ -444,9 +448,12 @@ Web 不得复制一套 aborted/unknown/compaction 判据。抽取或共享纯函
 
 - [ ] 运行中不能提交下一条 Prompt；草稿保留且不自动发送。
 - [ ] 取消、审批过期 ID、重复响应、Busy 错误有明确反馈。
+- [ ] write/edit 的 Diff 预览失败时，页面和 WebSocket 都拒绝批准，重试成功后恢复批准选项。
 - [ ] 浏览器刷新/断线不取消 Run，重连后状态与历史一致。
 - [ ] 流式 delta 丢包不破坏最终快照；Bash delta 按替换处理。
+- [ ] 工具执行中重连可恢复当前工具和最新输出，跨 Turn 复用 call ID 时输出归属正确。
 - [ ] Session 切换后旧历史响应不覆盖新 Session。
+- [ ] 超过 4 MiB 的会话可打开，首屏显示最近的 Run，向上加载旧页时可见消息位置不跳。
 - [ ] 在途 Turn 不提前显示 unknown；Run 收尾后恢复真实语义。
 - [ ] Markdown XSS、危险链接、远程图片、原始 HTML 被阻断。
 - [ ] 开放代码围栏/LaTeX/跨 delta 列表在完成后精确渲染。
@@ -522,11 +529,14 @@ Web 不得复制一套 aborted/unknown/compaction 判据。抽取或共享纯函
 - 2026-11-24：实施基线 build / lint / test:framework 通过；test:application **1382 passed | 7 skipped | 5 failed**，5 项均为已有 Git/Bash 策略失败。
 - 2026-11-24：阶段 0–1 完成。build / lint / `tsc --noEmit` / test:framework 通过；test:web **42 passed**；CLI/TUI 入口与层边界定向测试 **18 passed**。完整 test:application **1426 passed | 7 skipped | 5 failed**，5 项仍为基线已有的 Git/Bash 策略失败。编译后 CLI 冒烟通过：随机端口启动、`/healthz` 200、根路径 404、`service.exit` 返回 result、进程退出码 0。
 - 阶段 1 边界：根路径尚无浏览器客户端；初始全量历史超过连接 4 MiB 上限会关闭慢连接，分页与大历史优化留在阶段 2/4。`service.exit` 已纳入白名单并关闭整个服务，二次确认交互由阶段 2 页面实现。
-- 浏览器 / 手机 / 真实 Provider / WSL Web 链路：未验证。
+- 2026-11-25：真实 Provider 可见浏览器走查完成，详见 §22.13。可见 Edge + 生产构建 + 真实 Controller/WebSocket + Aliyun Qwen4 MAX 已验证同步、thinking/正文流式、只读工具、slash 命令、流式取消、取消后续跑、刷新重同步与侧栏恢复；手机与 WSL Web 链路仍未验证。
+- 2026-11-26：工具实时可见与 Run 级响应块修复完成，详见 §22.14。build / lint / test:framework / test:web **70 passed** 通过；完整应用 **1479 passed | 7 skipped | 5 failed**，5 项仍为既有 Git/Bash 策略失败。受控 fake ModelService 与本机可见 Edge 真实 Provider 均验证工具卡、参数/结果、Run 分组和刷新恢复；真实页面 `document.visibilityState=visible`，本轮可见窗口验收通过。
+- 2026-11-24：阶段 2 首条本机浏览器纵切完成，详见 §22.11。build / lint / test:framework 通过；test:web **54 passed**；CLI/TUI 入口与层边界定向测试 **19 passed**。完整 test:application **1439 passed | 7 skipped | 5 failed**，5 项仍为基线已有的 Git/Bash 策略失败。真实 Chromium + Controller/WebSocket + fake ModelService 已验证同步、Prompt、流式、取消、运行中草稿、断线重连、刷新恢复与纯文本 XSS 边界；真实 Provider、可见浏览器目视走查、手机与 WSL 未验证。
+- 2026-11-25：展示、命令与会话栏修复完成，详见 §22.12。build / lint / test:framework / test:web **62 passed** 通过；Core/TUI/投影定向测试 **168 passed**。完整 test:application **1459 passed | 7 skipped | 5 failed**，5 项仍为既有 Git/Bash 策略失败。真实 Chromium + Controller/WebSocket + fake ModelService 已验证两轮 thinking/工具顺序、工具结果配对、工作区路径、连接灯、命令补全、新建与恢复；真实 Provider、可见浏览器目视走查、手机与 WSL 未验证。
 
 ## 22. 具体实施计划（基于当前代码核对）
 
-> 状态：阶段 0–1 已完成（2026-11-24 用户授权按计划实施）；§22.1 阶段 0 推荐默认值作为当前实现基线。阶段 2–5 尚未开始。与代码核对不一致时，以代码事实和本节验证记录为准。
+> 状态：阶段 0–1、阶段 2 首条本机浏览器纵切、§22.12 展示/命令/会话栏修复、§22.13 真实 Provider 可见浏览器走查及 §22.14 工具实时可见/Run 级响应块修复已完成；§22.1 阶段 0 推荐默认值作为当前实现基线。完整阶段 2–5 尚未完成，首条纵切边界见 §22.11。与代码核对不一致时，以代码事实和本节验证记录为准。
 > 边界：不修改 I1–I9、Session v6、工具权限和单活动 Run 不变量；不新增第二套 Agent 状态机。
 
 ### 22.1 实施前裁决与推荐默认值
@@ -536,7 +546,7 @@ Web 不得复制一套 aborted/unknown/compaction 判据。抽取或共享纯函
 | 项目     | 推荐默认值                                                                                              | 阻塞阶段 |
 | -------- | ------------------------------------------------------------------------------------------------------- | -------- |
 | 架构边界 | 批准 `src/web/`；阶段 2 批准 `src/presentation/`。Core 不依赖 Web/展示层，浏览器代码不依赖 Node/TUI     | 阶段 0   |
-| CLI      | 保留唯一 `shana` bin，增加 `shana web --port 7373 [--open]`；无参数仍启动 TUI                           | 阶段 0   |
+| CLI      | 保留唯一 `shana` bin，增加 `shana web --port 7373`；无参数仍启动 TUI；当前不实现 `--open`               | 阶段 0   |
 | 默认行为 | 绑定 `127.0.0.1`，默认不自动打开浏览器；启动输出带随机令牌片段的地址                                    | 阶段 0   |
 | `/exit`  | 关闭整个服务并二次确认；断开页面不退出服务                                                              | 阶段 0   |
 | 协议校验 | 版本化白名单协议，直接引入 `zod`，不依赖传递依赖                                                        | 阶段 0   |
@@ -629,12 +639,17 @@ Web 不得复制一套 aborted/unknown/compaction 判据。抽取或共享纯函
 - `unknown.acknowledge`
 - `state.resync`
 - `history.load`
+- `history.record { recordSeq, part, offset }`
+
+会话相关命令在请求外层携带 `sessionGeneration`。`state.resync`、`session.list`、`service.exit` 是连接级命令。其余命令在连接未同步、缺少代次或代次过期时返回 `SYNC_REQUIRED`。
 
 服务端 → 浏览器：
 
 - `hello`：协议版本、能力和单控制连接角色。
 - `snapshot`：Controller 深拷贝快照。
 - `history`：当前 Session 已提交记录。
+- `sync.status` 携带当前代次。同步中为 `syncing`，连续两次历史读取失败后为 `failed`，并附脱敏后的原因。
+- `live.tools` 在同步时恢复活动工具及最新输出尾部。工具卡按 `assistantRecordSeq + toolCallId` 标识，工具输出仍按出现序号关联。
 - `event`：现有 `BusEvent`。
 - `warning`：结构化、脱敏后的运行时告警。
 - `result`：按 `requestId` 返回的判别命令结果。
@@ -645,7 +660,7 @@ Web 不得复制一套 aborted/unknown/compaction 判据。抽取或共享纯函
 请求和事件示例：
 
 ```json
-{ "v": 1, "type": "prompt.submit", "requestId": "r1", "payload": { "text": "检查 WebSocket 重连" } }
+{ "v": 1, "type": "prompt.submit", "requestId": "r1", "sessionGeneration": 2, "payload": { "text": "检查 WebSocket 重连" } }
 ```
 
 ```json
@@ -675,12 +690,12 @@ Runtime 创建后的任何失败都必须关闭 Adapter 并 `await controller.ex
 
 1. Upgrade 前完成令牌、Host、Origin 校验。
 2. 发送 `hello`，连接进入 `syncing`。
-3. 发送 `snapshot → history → barrier snapshot`。
-4. 同步期间事件进入有界缓冲；barrier 快照携带 `revision/throughSeq/sessionGeneration`。
-5. 只释放代次一致且 revision 晚于 barrier 的数据。
+3. 发送初始 `snapshot` 和 `sync.status`。首屏历史读取成功后依次发送屏障 `snapshot`、`live.tools` 和 `history`，连接随后进入就绪状态。
+4. 同步期间事件进入有界缓冲。屏障快照携带 `revision/throughSeq/sessionGeneration`，仅释放代次一致且 `seq` 大于 `throughSeq` 的事件。
+5. 首屏历史读取失败后间隔 500 ms 自动重试一次。再次失败时停止积压事件，页面保留当前代次已显示的历史，并提供「重试同步」。
 6. `run.finished` 后刷新历史，确保持久化 ToolResult/assistant 记录最终一致。
-7. `session.new/resume` 成功后递增 `sessionGeneration`；旧历史响应直接丢弃，即使切换后又回到同一 Session ID。
-8. `seq` 缺口只触发 `state.resync`，不自动重放 Prompt、审批或 Session 切换。
+7. `session.new/resume` 成功后递增 `sessionGeneration`，清理上个会话的展示状态并同步当时的连接。命令结果只发给发起连接。旧历史响应丢弃，即使切换后又回到同一 Session ID。
+8. `seq` 缺口或 `SYNC_REQUIRED` 触发 `state.resync`，页面保留草稿，待用户再次提交。
 
 **背压**
 
@@ -735,10 +750,10 @@ Runtime 创建后的任何失败都必须关闭 Adapter 并 `await controller.ex
 **修改文件**
 
 - `src/tui/components/DiffView.ts`、`src/tui/approval-preview.ts`：改为使用共享纯逻辑/Node 加载器，终端渲染不变。
-- `src/main.ts`：阶段 2 接通 `--open`。
+- `src/main.ts`：仅在单独批准自动打开浏览器后增加 `--open`；当前 CLI 不支持该参数。
 - `package.json`/lockfile：增加 `vite`、`dompurify`、`@types/dompurify`；浏览器测试阶段增加 `@playwright/test`。
 - 新增 `tsconfig.web.json` 和 Vite 配置；`build:web` 输出 `dist/web/`。
-- `build` 串行执行 Node 编译、Web 构建和现有 native 资产复制；不修改 `build-assets.mjs`。
+- `build` 串行执行浏览器类型检查/Vite 构建、Node 编译和现有 native 资产复制；Vite 先清理共享的 `dist/web/`，Node 随后补齐服务端产物，不修改 `build-assets.mjs`。
 - ESLint：禁止 `src/web/client/**` 引用 Node、Core、TUI 和服务端实现；禁止 Web 服务端依赖 TUI。
 
 **功能任务**
@@ -750,8 +765,8 @@ Runtime 创建后的任何失败都必须关闭 Adapter 并 `await controller.ex
 5. Markdown 管线固定为：原始 Markdown → `marked + CJK` → 受限 `highlight.js` → DOMPurify → DOM。
 6. 默认转义原始 HTML；拒绝危险协议、远程图片、iframe/object/embed；外链添加 `noopener noreferrer`。
 7. 流式只在当前消息上按 `requestAnimationFrame` 更新；完成后全文校正，已完成历史不重复解析。
-8. `history.load` 增加 `fromRecordSeq/limit`，由 Adapter 对当前完整历史切片并返回 `hasMore`，先保证传输有界；阶段 4 再评估 Core 增量读取。
-9. 本机图片使用受控 data URL/blob；移动按需加载留到阶段 4。
+8. 复用 `history.load` 做首屏、向前翻页和新增记录追赶，按序列化字节数控制传输量，实施见 §22.15。阶段 4 再评估 Core 增量读取。
+9. 本机图片使用受控 data URL/blob。历史图片按需传输，移动端交互和性能验收留到阶段 4–5。
 10. 运行中禁止提交，草稿不排队，空 Enter 不发送。
 
 **验收**
@@ -849,3 +864,175 @@ TUI 的 `setImmediate` 调度、事件订阅、草稿、modal、选择索引、�
 - `PROGRESS.md:139-164` 列出的真实 Provider、终端和 native 资产占用问题仍需单独处理。
 - fake ModelService 通过只证明协议、状态和生命周期，不证明真实 Provider MVP 已完成。
 - 出现鉴权绕过、旧历史覆盖、重复提交/审批、退出残锁、Core 反向依赖、TLS 降级或双控制端时立即停止。
+
+### 22.11 阶段 2 首条本机浏览器纵切（2026-11-24）
+
+**已交付**
+
+- Vite + 原生 TypeScript 生产客户端，沿用已接受的视觉原型；浏览器代码只依赖自身协议、连接、会话模块与 CSS。
+- 令牌片段引导、同标签页刷新恢复、URL 片段清除；真实 WebSocket 初始同步、快照/历史恢复、事件序号缺口重同步。
+- Prompt、乐观用户气泡、流式正文/thinking、取消、运行中提交门控、草稿保留且不排队；终态清除废弃流式片段，权威历史去重。
+- 有界指数退避重连，不重放命令；断线拒绝未确认请求；刷新不取消 Run。
+- 静态资源仅开放根页面与 `/assets/` 白名单；索引不缓存，哈希资源不可变缓存；CSP 保持不变。
+- 服务端选择固定公共认证子协议 `shana-token.v1`，不反射秘密令牌，修复真实浏览器 101 后拒绝连接的问题。
+- 构建顺序改为浏览器先构建、Node 随后编译，避免 Vite 清理 `dist/web/` 时删除 Node 侧 `server.js`；编译后 CLI 冒烟通过。
+
+**主要文件**
+
+- `src/web/client/index.html`、`main.ts`、`style.css`、`connection.ts`、`session.ts`、`protocol.ts`。
+- `vite.config.ts`、`tsconfig.web.json`；`package.json` 串行构建 Node、浏览器与 native 资产。
+- `tests/web/client/`、`tests/web/client-assets.test.ts`、`tests/web/security.test.ts`、`tests/core/no-ui-dependency.test.ts`。
+
+**验证与边界**
+
+- build / lint / test:framework / test:web 54 项 / CLI 与层边界 19 项通过；完整应用 1439 passed、7 skipped、5 个既有 Git/Bash 策略失败。编译后 CLI 冒烟通过：随机端口启动、`/healthz` 200、根页面 200、`service.exit` 返回 result、进程退出码 0。
+- 真实 Chromium、真实 Controller/WebSocket、fake ModelService：golden path、流式、取消、运行中草稿、断线重连、刷新恢复与恶意 HTML 纯文本展示通过；最终生产包重新加载后无控制台错误。
+- 自动化浏览器页处于 `hidden`，交互走查曾临时启用帧捕获和渲染调度探针以绕过后台页暂停的 `requestAnimationFrame`；探针已从源码和最终产物移除。可见浏览器目视走查仍标未验证。
+- 本纵切不含 Markdown/高亮、Diff/审批、工具流式输出、Session/模型/模式命令、Skill、图片、PWA、共享投影或 TUI 迁移；完整阶段 2 仍未完成。
+- 真实 Provider、Android/iOS 真机与 WSL Web 链路未验证。
+
+### 22.12 展示、命令与会话栏修复（2026-11-25）
+
+**已交付**
+
+- LLM delta 增加 `turn/attempt` 身份，新增 `llm.attempt.finished`；EventBus 与 Web 缓冲按 Attempt 分离，同 Turn 重试不再拼接；浏览器保留溢出重发的同编号多次 Attempt，取消 Run 不覆盖已失败/已完成终态。
+- 新增纯 `src/presentation/conversation.ts`：持久化与流式 thinking 归属各自 assistant/Turn，工具调用按 `assistantRecordSeq + toolCallId` 配对，多 Turn 与 transient Attempt 按稳定 ID 排序；取消 thinking 隐藏，孤立工具结果仍可见。
+- Web 渲染改用投影：thinking 位于 Shana 块内，工具参数与结果同卡，第二轮正文不会被工具结果冲到前面；动态文本继续使用 `textContent`。
+- 工作区真实路径由 Node 边界注入 snapshot；连接灯区分 connecting、syncing、ready、offline，修复屏障快照误清同步状态与历史分页误清同步状态。
+- 新增纯 `src/presentation/commands.ts` 与 `/` 补全：`/new`、`/resume`、`/cancel`、`/mode`、`/model`、`/effort`、`/compact`、`/exit`、`/quit`；`/skill:name` 仍走 Core Prompt 路径。
+- 左侧会话栏接入真实 `session.list/new/resume`，包含当前会话、占用状态与 Session 代次门控；恢复请求只发送 `{ workspaceId, sessionId }`，不把列表项额外字段传给严格协议 Schema。
+
+**验证与边界**
+
+- build / lint / test:framework / test:web **62 passed** 通过；Core/TUI/投影定向测试 **168 passed**。完整应用 **1459 passed | 7 skipped | 5 failed**，5 项仍为既有 Git/Bash 策略失败。
+- 真实 Chromium + Controller/WebSocket + fake ModelService：同步、两轮 thinking/工具顺序、工具成功结果、工作区路径、四态灯、命令补全、新建和恢复通过；浏览器验收发现的恢复协议错误已修复并复测。
+- 自动化页 `hidden` 会暂停原生 `requestAnimationFrame`；结构验收临时使用构建产物中的调度探针，最终 build 已清除探针与临时验收服务。可见浏览器目视走查当时仍未验证，后续结果见 §22.13。
+- 不含 Markdown、审批/Diff、图片、PWA、`skill.list`/Skill 补全或 TUI 投影迁移；完整阶段 2–5 仍未完成。真实 Provider 主路径见 §22.13，Android/iOS 真机与 WSL Web 链路未验证。
+
+### 22.13 真实 Provider 可见浏览器走查（2026-11-25）
+
+**环境与方法**
+
+- 使用独立可见 Microsoft Edge 窗口、CDP 交互与截图，加载当前生产构建；浏览器 `document.visibilityState` 保持 `visible`，未使用 fake ModelService。
+- 真实 Provider 为 Aliyun `qwen4-max`，界面显示 `QWen4 MAX`，thinking 开启、reasoning effort `high`、上下文窗口 256000。未记录或输出 API Key；临时 Web 访问令牌未写入本文。
+- 页面通过真实 Controller/WebSocket 同步；工作区显示真实本机路径（本文不记录具体路径），连接显示“已连接 · 已同步”，状态显示“就绪”。
+
+**已验证**
+
+- 真实只读请求调用 `read(path=README.md)` 成功，工具参数与 `success` 结果同卡；thinking 与最终正文归属各自 Shana 块，正文位于工具结果之后。
+- `/` 菜单列出全部首批命令；`/mode`、`/model`、`/effort`、`/resume` 选择器均可打开、展示真实选项并关闭。模型选择器显示 7 个模型，恢复选择器显示 7 个会话。
+- 长文请求出现真实 streaming 状态、取消按钮和流式光标后触发取消；页面依次显示“已请求取消，等待运行收尾”“已取消”“Turn aborted”，最终回到 `Idle/就绪` 且无残留光标。
+- 取消后发送真实 Prompt，Provider 正常返回“已恢复正常”，证明本次纯文本 aborted Turn 的后续请求未因回放配对失败。
+- 显式刷新后重新同步完成；刷新前后均为 5 条用户消息、6 条 assistant 消息、12 个对话节点，末条内容一致，未重放命令。
+- 从侧栏恢复历史会话“你好”成功，持久化用户消息、`read(path=PROGRESS.md)` 工具结果与最终回复均重新展示。
+
+**观察与边界**
+
+- 首次真实 read 请求因走查脚本在异步新建会话完成前重复提交，实际形成两次成功 Run；两次工具与最终总结均正确，未将其记为单次提交成功。
+- 控制台与网络监听未发现页面异常、未处理拒绝或 WebSocket 错误；仅有 `/favicon.ico` 404，作为轻微遗留项记录，不影响本次主路径。
+- Markdown 仍按原始文本展示；Markdown/高亮、审批/Diff、Skill、图片、PWA、TUI 投影迁移、局域网/TLS/配对、Android/iOS 真机与 WSL Web 链路仍未验证或未完成。
+
+### 22.14 工具实时可见与 Run 级响应块修复（2026-11-26）
+
+**已交付**
+
+- `BrowserSession` 新增按 occurrence 保存的 transient 工具状态：`tool.started` 立即建卡，`tool.output.delta` 严格替换最新 2000 字符尾部快照，`tool.completed` 进入 `finalizing`；取消、断线、新 Run 和新 Session 代次按边界清理，合法 completed-without-started 不生成幽灵卡。
+- 客户端声明并直接请求 `history.load(fromRecordSeq, limit)`；非同步 History 按 `recordSeq` 单调合并、去重、排序，持久化游标不倒退。工具开始/完成与 Run 结束触发增量读取，在 Run 完成前补齐权威参数和结果。
+- 纯投影新增 transient/persisted 工具合并与稳定 `executionKey`，按 Run/call ID/Turn 或 occurrence 回退匹配；持久化结果优先于 liveOutput，空字符串结果也有效。参数摘要复刻 TUI 字段/默认值，Bash 使用单行预览与完整命令，不显示通用原始 JSON。
+- 新增纯 `groupConversationByRun()`；同一 Run 只生成一个 Shana 头像、作者、模型、时间、状态和外层块，Turn/Attempt 降为内部段。用户气泡保持独立，跨 Run 不合并，旧 Run outcome 不污染新 Run。
+- 工具卡有 liveOutput 时自动展开；仅用户点击写入手动选择，自动展开不再被原生 `toggle` 误记。最终结果到达后未操作卡片默认折叠，手动展开/折叠选择优先。
+
+**自动化验证**
+
+- 定向 Web/投影测试 **55 passed**；`npm run test:web` **70 passed**；`npm run build`、`npm run lint`、`npm run test:framework` 通过。
+- 完整应用 **1479 passed | 7 skipped | 5 failed**。失败仍为基线五项：`checks the effective index and rechecks environment changes`、`allows split index only in auto without freshening it during analysis`、`checks both the per-worktree and common metadata directories`、`recognizes index version 4 and does not treat a filename as a link extension`、`resolves Git through the actual Bash command path`；无第六项新增失败。
+- 服务端集成补测 `fromRecordSeq > 1` 的真实分页；客户端覆盖乱序页、全量/增量竞态、重复 recordSeq、工具 occurrence、ghost/late output 和缓冲事件刷新。
+
+**实际 Edge 验收**
+
+- 生产构建 + 真实 Controller/WebSocket + 受控 fake ModelService：同一 Run 两 Turn 复用 call ID `same`，Bash 分阶段输出 `stage-1 → stage-1/stage-2`，工具完成前卡片、参数和实时输出可见；最终结果为真实 Shell 输出，liveOutput 消失，两个工具分别归入 Turn 1/2，同一 Run 仅一个 `.shana-run` 和一个作者，刷新后无重复。
+- 自动展开修复后，未操作 Bash/read 卡最终均折叠；手动展开 Bash 后最终保持展开，手动优先级通过。两轮均在真实可见 Edge 窗口复核，`document.visibilityState=visible`，截图已逐张目视检查；未使用可见性模拟或生产调度探针。
+- 本机可见 Microsoft Edge + 真实 Provider `DeepSeek Flash V4.1`：一次两 Turn Run 调用两个 `read` 工具，分别读取 `package.json` 与 `src/web/client/protocol.ts` 前 30 行；参数、成功结果和最终中文总结归入同一 Run，刷新后两条工具记录完整。页面全程 `visible`，控制台无异常、未处理拒绝或 WebSocket 错误。
+- 为排除桌面会话的后台页暂停，Edge 以有头模式置前台，并禁用 Windows 原生窗口遮挡判定；验收读取真实 `document.visibilityState` 和焦点状态，不以 CDP 模拟可见性代替。此前 §22.13 与本轮的可见窗口结论均基于实际页面状态。
+
+**边界与未验证**
+
+- 本轮真实 Provider 只验证 read 工具；真实 Provider 的 Bash 实时输出、跨 Turn 复用同一 toolCallId、DeepSeek/Qwen 之外 Provider 的工具流式行为未验证。
+- 重连不恢复断线期间丢失的 liveOutput；快照不含该状态，只能等待后续快照或权威 History。
+- 初始 History 超过 4 MiB、真实网络延迟/丢包/背压、手机、WSL、其他浏览器未验证；Core/Store 增量读取优化不在本轮范围。
+- 未修改 Core 状态机、Session v6、I1–I9 或 Web 协议版本；未引入 React、Markdown、Diff、图片、PWA、审批 UI 或 TUI 投影迁移。
+
+### 22.15 阶段 2 后续修复与验收
+
+按最近历史分页、网页审批、工具重连、流式渲染的顺序交付。Web Adapter 负责传输和展示状态，`SessionController` 继续负责 Run、Session 与审批状态。Session v6 和 I1–I9 沿用现有架构约定。
+
+#### 1. 最近历史分页与滚动定位
+
+- [x] 在 `src/web/server.ts` 和两端 `protocol.ts` 实现有界历史响应。首次同步读取最近 5 个 Run，将当前活动 Run 纳入其中。一轮包含触发 Run 的用户 Prompt 及其模型 Turn 和工具记录。旧页沿用 `history.load` 并传排他的 `beforeRecordSeq`，返回下一页游标和是否还有更早历史。Run 进行中、结束后及重连追赶使用含起点的 `fromRecordSeq`。首连和重同步改发最近页，Run 结束只补新增历史。
+- [x] 页同时限制记录数和实际出站 JSON 信封的 UTF-8 字节数。保留 4 MiB 连接背压上限，页预算留出控制消息的空间。优先在 Run 边界断页。遇到超过预算的 Run，标明该 Run 只加载了部分记录，避免工具结果跨页时误报 `unknown`。历史图片及 Diff 随页交付元数据，展开时按当前会话和记录标识请求原始内容。需要完整展示的大文本按有界块传输，浏览器拼完整后再合并该记录。Session JSONL 保留原始完整记录。
+- [x] 在 `src/web/client/session.ts` 分别维护旧页和新增记录的游标，按 `recordSeq` 合并、去重和排序。旧页仅更新向前翻页的游标。`throughSeq` 负责事件同步，历史游标负责补齐已提交记录。首屏和状态快照就绪后即可操作。重连确认仍是同一会话后，保留已加载页面并追赶新增记录。刷新只加载最近页。切换会话时清空旧窗口，并丢弃旧连接或旧 Session 代次的迟到响应。
+- [x] 在 `src/web/client/main.ts` 实现首屏定位底部和向上滚动加载。每次只发一个旧页请求，插入前记录第一条可见消息的稳定 ID 和像素偏移，插入后恢复。首屏太短时显示「加载更早消息」入口。加载失败保留现有消息和滚动位置，允许重试。无更早记录时停止请求。
+- [ ] 在 `tests/web/server.test.ts`、`tests/web/client/session.test.ts` 和投影测试覆盖总历史或单条记录超过 4 MiB、跨页工具配对、空会话、尾部追加与旧页同时返回，以及切换会话时的迟到响应。用真实浏览器确认首屏范围、上滚锚点、断线时新增记录追赶和最后一页行为。第一版沿用 Controller 历史读取，分别测量 Store 读取与浏览器首屏耗时，再决定是否推进磁盘尾读。
+
+#### 2. 网页审批与 Diff 成功门控
+
+- [x] 在 `src/web/server.ts` 根据 `permission.requested` 和 `permission.resolved` 推送 Controller 快照，页面优先显示「等待审批」。新增 `approval.preview`，浏览器只传当前 `approvalId`，Node 根据对应 pending approval 派生目标并生成 Diff。加载结束后复核连接、Session 代次和当前审批 ID，再发送预览结果。
+- [x] 在页面接通 `approval.resolve`。`write` / `edit` 预览加载中或失败时禁用「允许一次」和「本会话允许」，保留「拒绝」「取消 Run」，失败时显示原因和「重试预览」。成功后启用适用的批准选项，`onceOnly` 时隐藏「本会话允许」。提交后等待服务端确认。审批被解决或撤销时清理卡片与预览。
+- [x] Web Adapter 开始生成预览时清除该次审批的旧预览状态，同一审批只生成一份在途预览。成功响应发送后，为当前连接、Session 代次和 `approvalId` 记录成功状态。处理 `write` / `edit` 的批准请求时复核该状态及当前 pending approval，再调用 Controller。重连需重新取得预览。旧审批或旧连接的迟到结果不能解锁新审批。拒绝和取消沿用现有 Controller 命令与校验。
+- [ ] 在 `tests/web/server.test.ts` 和浏览器验收中分别对 write/edit 模拟预览失败与重试成功。断言失败时直接通过 WebSocket 提交批准也被拒绝，重试成功后才可批准。覆盖 `onceOnly`、重复提交、过期 ID、取消、重连和旧预览迟到。
+
+#### 3. 重连恢复活动工具输出
+
+- [x] 在 Web Adapter 按 Run 维护活动工具的 call ID、出现序号、工具名和最新输出尾部。保留同一 Run 内的出现计数，使用独立的临时展示消息在同步时补发活动工具，并与后续事件按同一连接同步屏障排序。输出尾部整体替换，新 Run、换会话、取消或完成后清理对应临时状态。最终工具结果从已提交历史恢复。
+- [ ] 在服务端和 `BrowserSession` 的测试中覆盖同一 Run 两个 Turn 复用 call ID。在第二次 Bash 调用输出期间断线，重连后只恢复第二次执行的卡片并接续输出。验证最终结果覆盖实时尾部，取消或完成后的迟到输出无法复活旧卡片。
+
+#### 4. 流式渲染保留现有节点
+
+- [x] 在 `src/web/client/main.ts` 按 `runId` 保留 Run 容器，按消息 ID 和工具执行 ID 更新内部节点。分页时插入旧节点。高频 delta 只更新当前正文、思考块或工具输出。已提交历史到达后校正受影响的 Run。保留焦点、文本选区、手动展开状态以及上滚阅读位置，完成后再接入 Markdown 渲染。
+- [ ] 用真实浏览器确认选中文本、展开思考块及上滚阅读旧消息时，新输出不会替换旧消息节点或拉回底部。覆盖新会话切换、Run 终态校正和同一组历史分多页加载。
+
+#### 交付验证
+
+- [ ] 每项先跑对应 Web、客户端或投影测试，最终运行 `npm run build`、`npm run lint`、`npm run test:web`、`npm run test:application` 和 `npm run test:framework`。分别记录可见浏览器、受控 ModelService 和真实 Provider 的验证结果及未验证项。
+- [x] 单独诊断全量运行中的 Shell 关停用例超时。在 `tests/web/lifecycle.test.ts` 对照 Web 专项和全量运行，分别测量受管子进程启动、`server.close()` 和退出确认。依据测量判断超时发生在测试负载还是关停路径。
+
+**实现边界与验证结果**
+
+- 普通历史页最多 200 条记录或 512 KiB。大记录、历史图片、历史 Diff 和待审批 Diff 按每块最多 256 KiB 原始数据传输。流式快照超出预算时先省去累计文本副本，必要时只给在途 Attempt 的输出尾部并给出提示，已提交正文从分页历史恢复。
+- build、lint 和 TUI 框架测试通过。Web 专项 76 项通过，Web、会话投影和 TUI Diff 定向 110 项通过。全量应用复跑 1490 项通过、7 项跳过。快照纯度回归用例改用注入时钟，避免真实耗时随测试调度漂移。
+- 协议回归覆盖大历史同步、跨压缩记录的 Run 分页、write/edit 预览失败与重试、重连审批重新取预览，以及复用 call ID 时只恢复活动工具。可见浏览器工具不可用，滚动锚点和焦点的目视验收、真实 Provider、真实 Bash 浏览器重连和 WSL 均未验证。
+- Shell 用例的启动、关停及退出确认耗时在 Web 专项约为 125 ms、2.26 s、1 ms，全量运行中约为 301 ms、4.29 s、1 ms。额外的等待主要发生在 `server.close()` 内。原先超时的具体子步骤仍待定位。
+
+### 22.16 Web 异常状态机修复（2026-11-30）
+
+依据 `WebExceptionStateMachine.md` 的 WX-01–WX-06 实施。本轮只修改 Web Adapter、浏览器客户端、Web 纯投影、测试和进度文档；未修改 Core/TUI，未改变 Session v6、I1–I9 或 Web 协议 v1，不自动重放 Prompt、审批或 Session 切换命令。
+
+**已交付**
+
+- `BrowserConnection` 成为唯一请求 ID 生成器；重复 ID 拒绝覆盖 pending。普通请求 10 秒、重同步 30 秒超时，断线时所有 pending 统一结算为 `UNKNOWN`，迟到回执忽略。
+- `BrowserSession` 增加终态 Run 集合。四种 Run outcome 都关闭 streaming Attempt 和 running/finalizing 工具，清除 liveOutput；终态后的迟到 tool/LLM 事件只计数，不复活旧状态。
+- Attempt 身份加入 occurrence，投影使用稳定 ID；同 Turn 失败 Attempt 位于最终 assistant 之前，已持久化 completed/unknown Attempt 不重复展示，工具 unknown 显示“结果未确认”。
+- 新增 `HistorySync`：失败恢复 dirty，500 ms/1 s/2 s、上限 5 s 退避，读取期间的新 dirty 自动补跑，`hasMore` 继续分页，`current:false` 等待重同步，断线或代次变化使旧请求失效。
+- 新增 Prompt 对账：保存请求、连接、代次、基线记录号和草稿快照；明确回执、`run.started` 或最旧的精确匹配 `user_prompt` 才能确认。未知结果保留草稿且不自动重发； submitting 期间禁用发送并拦截重复提交，确认后只清空未修改的草稿。
+- 审批预览和提交使用 `(connectionEpoch, sessionGeneration, approvalId)` 令牌。未知结果释放锁但不重放；重连后仍 pending 时重新加载预览并提示上次结果未确认，审批消失时只提示已处理或失效。
+- Web Adapter 用 Map 保存多个活动工具，按 Run/call ID/occurrence 隔离；同步屏障发送完整数组。历史 `limit` 的协议上限与实现统一为 200。
+
+**自动化验证**
+
+- `npm run test:web`：10 个文件、112 项通过。
+- `npx vitest run tests/presentation`：2 个文件、25 项通过。
+- `npm run build`、`npm run lint`、`npm run test:framework`：通过。
+- `npm run test:application`：1522 项通过、7 项跳过、6 项失败。失败为 `tests/core/context-builder.test.ts` 的旧提示词结构断言，以及 `tests/security/bash-git-policy.test.ts`、`tests/security/bash-policy.test.ts` 的 Git 查询决策断言；均不在本轮 Web 修改范围，未擅自修复。
+
+**可见 Edge 验收**
+
+- 环境：生产构建、真实 Controller/WebSocket、隔离临时工作区、可控 fake ModelService、有头 Microsoft Edge `Edg/158.0.4370.45`；全程 `document.visibilityState=visible`，未使用可见性模拟。
+- 已验证：流式 golden path；Prompt 回执丢失后的历史对账与 UNKNOWN 草稿保留；UNKNOWN Prompt 经同 Session WebSocket 重连后仍可收敛且不重放；Run failed 无 transient 残留；同 Turn 重试顺序；历史延迟与连续失败后的手动恢复；两个活动工具重连；seq 缺口触发一次重同步；Session 新建与恢复。
+- 审批 UNKNOWN：丢弃批准请求后按钮锁释放，pending 审批和未知提示保留，不自动批准；WebSocket 重连后标记仍在。重新允许一次后 Run 正常完成，Session 仅一条 `tool_result`，文件内容只写一次。
+- 最终监听窗口未捕获到网络错误或 JavaScript 异常。验收使用故障注入和 CDP 模拟断线，不是真实网络或 Provider 验收。
+
+**未验证与边界**
+
+- T08“审批提交后重连已不 pending”和 T14“向前分页失败”的可见浏览器走查未执行；其自动化回归已通过。
+- 真实 Provider、真实断网、手机、WSL 和其他浏览器未验证。自动化测试使用 fake ModelService、假时钟和故障注入，不能替代上述验收。
+- 本轮不新增 Prompt 队列、可靠事件协议、React 或顶层目录，也不把 Web 的 `seq/revision/sessionGeneration` 下沉到 Core。
