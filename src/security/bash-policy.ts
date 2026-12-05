@@ -88,6 +88,8 @@ export const analyzeBash: BashCommandAnalyzer = async (
   const gitQueries: { args: string[]; cwd: string }[] = [];
   const executables = new Map<string, string>();
   const windowsPaths = new Map<string, string>();
+  // MSYS 原始操作数 -> 归一化后的原生绝对路径；启动前用 cygpath 复核挂载映射。
+  const msysPaths = new Map<string, string>();
   const commands = new Map<string, Set<string>>();
   const effects: { real: string; read: boolean; write: boolean; command?: Node; pipeline?: Node }[] = [];
   let activeCommand: Node | undefined;
@@ -123,12 +125,24 @@ export const analyzeBash: BashCommandAnalyzer = async (
       inPlace = false,
     ): { absolute: string; kind: Kind; real: string } {
       check(raw && raw !== "-" && !raw.includes("\\") && !raw.split("/").includes(".."));
-      if (policy.platform === "win32")
+      let lexical = raw;
+      let msysForm = false;
+      if (policy.platform === "win32") {
+        // Git Bash 同时接受原生 `D:/x` 与 MSYS `/d/x`；先换算成同一词法形式再核对真实目标。
+        const msys = /^\/[A-Za-z](?:\/|$)/.test(raw);
+        if (/^[A-Za-z]:\//.test(raw) || msys) {
+          lexical = msys ? `${raw[1]}:/${raw.slice(3)}` : raw;
+          msysForm = msys;
+          // 盘符之后不得再出现冒号（NTFS alternate data stream）。
+          check(!lexical.slice(2).includes(":"));
+        } else check(!raw.includes(":") && !raw.startsWith("/"));
         check(
-          !/[:*?"<>|]|^\/|(?:^|\/)(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|\/|$)/i.test(raw) &&
-            raw.split("/").every((part) => part === "." || !/[ .]$/.test(part)),
+          !/[*?"<>|]/.test(lexical) &&
+            !/(?:^|\/)(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|\/|$)/i.test(lexical) &&
+            lexical.split("/").every((part) => part === "." || !/[ .]$/.test(part)),
         );
-      const absolute = path.resolve(cwd, raw);
+      }
+      const absolute = path.resolve(cwd, lexical);
       const snapshot = () => {
         const target = policy.resolve(absolute);
         check(target.insideWorkspace && !target.danglingSymlink);
@@ -162,7 +176,10 @@ export const analyzeBash: BashCommandAnalyzer = async (
         command: activeCommand,
         pipeline: activePipeline,
       });
-      if (policy.platform === "win32") windowsPaths.set(absolute, initial.real);
+      if (policy.platform === "win32") {
+        windowsPaths.set(absolute, initial.real);
+        if (msysForm) msysPaths.set(raw, absolute);
+      }
       checks.push(async () => {
         try {
           const next = snapshot();
@@ -604,7 +621,7 @@ export const analyzeBash: BashCommandAnalyzer = async (
           const dest = inspect(files[1]!, ["dir", "file", "missing"], true);
           if (dest.kind === "dir")
             inspect(
-              path.join(files[1]!, path.basename(files[0]!)).split(path.sep).join("/"),
+              path.join(dest.absolute, path.basename(files[0]!)).split(path.sep).join("/"),
               ["file", "missing"],
               true,
             );
@@ -689,6 +706,21 @@ export const analyzeBash: BashCommandAnalyzer = async (
         check(native.length === paths.length);
         let index = 0;
         for (const expected of windowsPaths.values())
+          check(path.normalize(native[index++]!).toLowerCase() === path.normalize(expected).toLowerCase());
+      }
+      if (msysPaths.size) {
+        // 确认当前 Git Bash 的挂载表把 `/d` 换算到同一个原生盘符；非常规 fstab 仍询问。
+        const bin = path.resolve(path.dirname(shell), "../usr/bin");
+        const raws = [...msysPaths.keys()];
+        const converted = await promisify(execFile)(path.join(bin, "cygpath.exe"), ["-am", "--", ...raws], {
+          cwd: policy.workspaceRoot,
+          timeout: 3000,
+          windowsHide: true,
+        });
+        const native = converted.stdout.trimEnd().split(/\r?\n/);
+        check(native.length === raws.length);
+        let index = 0;
+        for (const expected of msysPaths.values())
           check(path.normalize(native[index++]!).toLowerCase() === path.normalize(expected).toLowerCase());
       }
       for (const [directory, names] of commands) {

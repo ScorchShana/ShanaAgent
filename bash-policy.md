@@ -61,6 +61,7 @@
 | 命令形式 | 自动放行条件 |
 | --- | --- |
 | `cd -- ./docs` | 字面量目标按 Bash 的路径规则解析为区内现有目录。`cd -- ./docs && wc -l guide.md` 中的 `guide.md` 以切换后的目录为基准核对。无法确定后续命令的工作目录时，整次调用询问。`;` 顺序链（如 `ls docs; wc -l docs/guide.md`）各段按各自规则判定，但 `;` 不保证前段成功，任何含 `cd` 的 `;` 链整次询问 |
+| `cd /d/ws && cat a.txt`、`cat D:/ws/a.txt` | Windows 接受工作区内绝对路径的两种字面量形式：原生盘符 `D:/…` 与 Git Bash 的 MSYS 盘符 `/d/…`（仅正斜杠）。归一化后与相对路径走同一套真实目标、`.git`、硬链接和执行前复验规则；启动前用 Git Bash 的 `cygpath -am` 复核 `/d` 的挂载映射，不一致仍询问。盘符相对 `D:x`、UNC、反斜杠形式、盘符后冒号（NTFS ADS）、保留设备名和绝对通配符不自动放行 |
 | `git rev-parse --show-toplevel` | 实际工作树根目录和 Git 元数据目录均在工作区内 |
 | `git ls-files --cached` | 实际工作树根目录、Git 元数据目录和所用索引均在工作区内 |
 
@@ -78,6 +79,6 @@ Git 查询核对真实工作树、工作树专属 Git 目录和公共元数据�
 - 从 Bash 实际使用的工作目录出发，检查路径参数和重定向目标。`cp input.txt out/` 的最终写入目标是 `out/input.txt`。`echo '$HOME'` 的参数是字面文本，`cat "$HOME/a.txt"` 的参数是动态文件路径。
 - 已有目标核对真实路径和文件类型。新建目标从最近的现存父目录向下核对。拟自动执行的调用在启动前复验已确定的路径。写入目标同时按词法路径和真实路径拒绝 `.git`，防止 `.git` 符号链接/junction 指向区内目录后绕过检查。
 - `rg` 只复验搜索根；默认不跟随符号链接，因此根目录内后续新增的符号链接不会被递归读取。`rg` 仍可能读取全局或父级 `.gitignore`、工作区内 `.ignore`/`.gitignore` 及其符号链接目标作为忽略元数据；当前不输出这些文件的内容，也不把该元数据读取纳入路径复验，这是受限 `rg` 的已知残余边界。`sed -i` 额外复验最终目标的文件身份与硬链接数，但复验与执行间仍可能发生并发修改，临时文件/rename 的残余窗口与既有 TOCTOU 声明同级。
-- Windows 使用 Git Bash，Linux/WSL 使用系统 Bash。首版优先覆盖含义明确的字面量相对路径。绝对路径仅在可以按同一平台的 Bash 语义确认真实目标时，才适用相同的区内规则。
+- Windows 使用 Git Bash，Linux/WSL 使用系统 Bash。首版优先覆盖含义明确的字面量相对路径；Windows 另接受工作区内 `D:/…`（原生盘符）与 `/d/…`（MSYS 盘符）两种绝对形式，分析阶段归一化为原生路径，启动前用 `cygpath -am` 确认 MSYS 前缀的挂载映射。其他绝对路径仅在可以按同一平台的 Bash 语义确认真实目标时，才适用相同的区内规则。
 
 命令与选项的具体识别范围见 [`src/security/bash-policy.ts`](./src/security/bash-policy.ts)，Git 范围核验见 [`src/security/bash-git-policy.ts`](./src/security/bash-git-policy.ts)。

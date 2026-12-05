@@ -412,3 +412,75 @@ it("resolves Git through the actual Bash command path", async () => {
     if (result.decision === "allow") await result.revalidate();
   }
 });
+
+it.runIf(process.platform !== "win32")("接受区内绝对路径", async () => {
+  expect((await analyze(`cat "${root}/a.txt"`, "confirm")).decision).toBe("allow");
+  expect((await analyze(`cd "${root}" && wc -l a.txt`, "confirm")).decision).toBe("allow");
+});
+
+describe.skipIf(process.platform !== "win32")("工作区内绝对路径", () => {
+  const nativeRoot = () => root.replaceAll("\\", "/");
+  // cygpath -u 可能返回 /tmp 等挂载别名；测试固定使用可复核的盘符形式。
+  const msysRoot = () => `/${nativeRoot()[0]!.toLowerCase()}${nativeRoot().slice(2)}`;
+
+  it("原生盘符形式只读放行", async () => {
+    expect((await analyze(`cat "${nativeRoot()}/a.txt"`, "confirm")).decision).toBe("allow");
+    expect((await analyze(`sed -n '1,5p' "${nativeRoot()}/a.txt"`, "confirm")).decision).toBe("allow");
+  });
+
+  it("MSYS 盘符形式只读放行", async () => {
+    expect((await analyze(`cat "${msysRoot()}/a.txt"`, "confirm")).decision).toBe("allow");
+    expect((await analyze(`sed -n '1,5p' "${msysRoot()}/a.txt"`, "confirm")).decision).toBe("allow");
+  });
+
+  it("绝对路径 cd 后按新目录解析相对路径", async () => {
+    expect((await analyze(`cd "${nativeRoot()}" && wc -l a.txt`, "confirm")).decision).toBe("allow");
+    expect((await analyze(`cd "${msysRoot()}" && wc -l a.txt`, "confirm")).decision).toBe("allow");
+  });
+
+  it("区内绝对路径写入", async () => {
+    expect((await analyze(`printf '%s\\n' hi > "${nativeRoot()}/new"`)).decision).toBe("allow");
+    expect((await analyze(`printf '%s\\n' hi > "${msysRoot()}/new"`)).decision).toBe("allow");
+    expect((await analyze(`printf '%s\\n' hi > "${nativeRoot()}/new"`, "confirm")).decision).toBe("ask");
+  });
+
+  it("拒绝有歧义或越界的绝对形式", async () => {
+    const native = nativeRoot();
+    for (const command of [
+      'cat "C:/Windows/win.ini"',
+      'cat "/c/Windows/win.ini"',
+      'cat "C:a.txt"',
+      `cat "${native}/a.txt:stream"`,
+      'cat "//server/share/a.txt"',
+      `cat "${native}/../a.txt"`,
+      `cat "${native}/con"`,
+      `cat "${native}/a."`,
+      "cat 'D:\\a.txt'",
+    ])
+      expect((await analyze(command)).decision).toBe("ask");
+  });
+
+  it("绝对通配符仍未放行", async () => {
+    const native = nativeRoot();
+    if (native.includes(" ")) return;
+    expect((await analyze(`ls ${native}/*.md`)).decision).toBe("ask");
+  });
+
+  it("复验绝对目标类型", async () => {
+    const result = await analyze(`cat "${nativeRoot()}/a.txt"`);
+    expect(result.decision).toBe("allow");
+    await fs.rename(path.join(root, "a.txt"), path.join(root, "old.txt"));
+    await fs.mkdir(path.join(root, "a.txt"));
+    if (result.decision === "allow") await expect(result.revalidate()).rejects.toThrow("Path target changed");
+  });
+
+  it("绝对路径经 junction 指向区外时询问", async () => {
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-abs-external-"));
+    try {
+      await fs.symlink(external, path.join(root, "linked"), "junction");
+      expect((await analyze(`cat "${nativeRoot()}/linked/data"`)).decision).toBe("ask");
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
+  });
+});
