@@ -577,9 +577,14 @@ export const analyzeBash: BashCommandAnalyzer = async (
         case "od":
           paths(operands(args, /^(?:-An|-tx1|-v)$/).filter((file) => file !== "-"));
           return;
-        case "xxd":
-          paths(positional().filter((file) => file !== "-"));
+        case "xxd": {
+          const files = positional();
+          check(files.length <= 2);
+          const [input, output] = files;
+          if (input !== undefined && input !== "-") inspect(input, ["file"]);
+          if (output !== undefined && output !== "-") inspect(output, ["file", "missing"], true);
           return;
+        }
         case "base64":
           paths(operands(args, /^-d$/).filter((file) => file !== "-"));
           return;
@@ -633,6 +638,7 @@ export const analyzeBash: BashCommandAnalyzer = async (
           cwd = inspect(files[0]!, ["dir"]).absolute;
           return;
         }
+        // 仅两个只读查询；commit/push 及其他仓库变更不得加入此放行分支。
         case "git": {
           check(
             args.length === 2 &&
@@ -642,6 +648,7 @@ export const analyzeBash: BashCommandAnalyzer = async (
           return;
         }
         default:
+          // 闭集白名单：rm/rmdir/unlink/mv 等删除、移动命令未建模，落到此处询问。
           throw new Unsupported();
       }
     }

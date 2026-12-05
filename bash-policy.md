@@ -24,7 +24,7 @@
 | 创建或替换链接 | 如 `ln`、`ln -s` | 询问 | 询问 | 放行 |
 | 区外读写或访问特殊文件 | 任一真实目标在区外，包括区内符号链接指向区外。设备、命名管道等特殊目标也询问 | 询问 | 询问 | 放行 |
 | 路径或操作范围无法确认 | 如 `ls` 之外的通配符、变量生成的路径、无法跟踪的 `cd`，或当前平台无法明确解释的路径 | 询问 | 询问 | 放行 |
-| Git 提交、远端访问或仓库状态变更 | 如提交、拉取、推送、暂存、重置及直接写入 `.git` 路径 | 询问 | 询问 | 放行 |
+| Git 提交、远端访问或仓库状态变更 | 如 `git commit`、`git push`、拉取、暂存、重置及直接写入 `.git` 路径 | 询问 | 询问 | 放行 |
 | 允许的只读 Git 查询 | `git rev-parse --show-toplevel`、`git ls-files --cached`，须符合下节的仓库和索引范围条件 | 按只读规则判定 | 自动放行 | 放行 |
 | 其他 Git 查询 | 如 `git status` 可能写回索引 | 询问 | 询问 | 放行 |
 | 命令效果未知或分析失败 | 如未知命令或选项、执行脚本、未支持的命令替换、语法树出现 `ERROR` 或 `MISSING`、分析器异常 | 询问 | 询问 | 放行 |
@@ -40,7 +40,7 @@
 | 通配符列名 | `ls *.md`、`ls docs/*`、`ls .*` | 仅 `ls`（`-R`/`-L`/`-H` 等选项仍询问）。只校验首个通配符前的字面前缀目录（无前缀则当前目录）位于区内，首个通配符之后不得再出现 `/`；不逐匹配展开，匹配项是指向区外的符号链接时也放行（`ls` 只读链接本体）。前缀目录存在任何 `-` 开头目录项即询问（防裸 `*` 匹配出 `-R`/`-L` 选项注入），启动前复验同款检查，残余窗口与既有符号链接声明同级。`{}`/`~`/`$`/`[]`/`..`、区外前缀（如 `ls ../*`）询问；空匹配放行（bash 原样传参、ls 报错无副作用） |
 | 比较文件 | `diff -u a.txt b.txt`、`cmp a.bin b.bin` | 两个目标都是区内普通文件 |
 | 校验文件和检查类型 | `sha256sum -- a.txt`、`md5sum a.txt`、`sha1sum a.txt`、`cksum a.txt`、`test -f a.txt` | 核对实际目标位于区内。`test -f` 可检查路径已知但文件尚不存在的目标；校验和命令可无文件或使用 `-` 读 stdin |
-| 文件信息与编码 | `file a.txt`、`stat -c %s a.txt`、`realpath a.txt`、`readlink a.txt`、`od -An -tx1 a.txt`、`xxd a.txt`、`base64 -d a.txt` | 仅支持表中明确选项；所有路径目标须解析到区内。`file` 拒绝 `-m`/`-C`，`stat` 拒绝 `-L`，`readlink` 拒绝 `-f`，`xxd` 拒绝 `-r`；`MAGIC` 非空时整次询问 |
+| 文件信息与编码 | `file a.txt`、`stat -c %s a.txt`、`realpath a.txt`、`readlink a.txt`、`od -An -tx1 a.txt`、`xxd a.txt`、`base64 -d a.txt` | 仅支持表中明确选项；所有路径目标须解析到区内。`file` 拒绝 `-m`/`-C`，`stat` 拒绝 `-L`，`readlink` 拒绝 `-f`，`xxd` 拒绝 `-r`，第二个文件操作数按写入处理并核对输出目标（区内、`.git`、硬链接、同路径读写冲突同样适用），`-` 表示 stdin/stdout；`MAGIC` 非空时整次询问 |
 | 处理文本 | `cut -d , -f 1 data.csv`、`tr -d '\r' < input.txt`、`uniq input.txt`、`head -n 5 a.txt`、`tail -n +2 a.txt`、`nl -ba a.txt`、`tac a.txt`、`fold -w 80 a.txt`、`fmt -w 80 a.txt`、`paste -d , a.txt b.txt`、`comm a.txt b.txt`、`join a.txt b.txt` | 仅支持明确识别的参数。`uniq` 带第二个文件操作数时按写入处理，并核对输出目标。`head`/`tail` 只收分离的 `-n N`/`-c N`（`+N` 允许）与区内文件，可无文件（读 stdin）；`-f`/`--follow` 族、合并与 legacy 数字形式询问。`nl` 仅 `-ba`；`fold`/`fmt` 仅分离 `-w N`，`fold` 另收 `-s`；`paste` 仅 `-d` 单字符或 `\t`/`\n` 与 `-s`；`comm` 仅 `-1`/`-2`/`-3` 的组合；`join` 仅两个文件。`-` 可表示 stdin |
 | 字符串与数字 | `basename docs/a.md`、`dirname docs/a.md`、`seq 1 5` | 不访问文件系统。`basename`/`dirname` 仅字面量操作数；`seq` 仅 1–3 个整数参数 |
 | `sed` 输出 | `sed -n '1,5p' a.txt`、`sed '1,5d' a.txt` | 脚本仅允许可选数值地址（`N` 或 `N,M`）后接 `p` 或 `d`；可无文件或使用 `-` 读 stdin。拒绝 `-e`、`-f`、`s///`、`e`/`w`/`r` 等命令与标志 |

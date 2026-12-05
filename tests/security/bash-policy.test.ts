@@ -135,6 +135,9 @@ describe("扩展只读命令", () => {
     "readlink a.txt",
     "od -An -tx1 a.txt",
     "xxd a.txt",
+    "xxd -",
+    "xxd a.txt -",
+    "xxd - -",
     "base64 a.txt",
     "base64 -d a.txt",
     "md5sum a.txt",
@@ -178,6 +181,9 @@ describe("扩展只读命令", () => {
     "stat -c %s a.txt > out",
     "base64 a.txt | tee out",
     "md5sum a.txt > out",
+    "xxd a.txt out.bin",
+    "xxd a.txt b.txt",
+    "xxd - out.bin",
     "sed -n '1,5p' a.txt > out",
     "sed '1,5d' a.txt | tee out",
     "rg TODO a.txt > out",
@@ -207,6 +213,12 @@ describe("扩展只读命令", () => {
     "readlink -f a.txt",
     "od -j 1 a.txt",
     "xxd -r a.txt",
+    "xxd a.txt a.txt",
+    "xxd a.txt b.txt c.bin",
+    "xxd docs out.bin",
+    "xxd ../a.txt out.bin",
+    "xxd a.txt ../out.bin",
+    "xxd absent",
     "base64 --wrap=0 a.txt",
     "sed -e '1,5d' a.txt",
     "sed -f script.sed a.txt",
@@ -238,6 +250,27 @@ describe("扩展只读命令", () => {
     "rg -g",
   ])("人工 %s", async (command) => {
     expect((await analyze(command)).decision).toBe("ask");
+  });
+});
+
+describe("auto/confirm 不自动放行删除与 Git 变更", () => {
+  it.each([
+    "rm a.txt",
+    "rm -rf docs",
+    "rmdir docs",
+    "unlink a.txt",
+    "mv a.txt b.txt",
+    "git rm a.txt",
+    "git clean -fdx",
+    "git checkout -- a.txt",
+    "git reset --hard",
+    "git restore a.txt",
+    "git commit -m x",
+    "git push",
+    "git push origin main",
+  ])("%s", async (command) => {
+    expect((await analyze(command)).decision).toBe("ask");
+    expect((await analyze(command, "confirm")).decision).toBe("ask");
   });
 });
 
@@ -285,6 +318,26 @@ describe("sed 受限 in-place 替换", () => {
     expect(result.decision).toBe("allow");
     await fs.rename(path.join(root, "a.txt"), path.join(root, "b.txt"));
     await fs.symlink(path.join(root, "b.txt"), path.join(root, "a.txt"));
+    if (result.decision === "allow") await expect(result.revalidate()).rejects.toThrow("Path target changed");
+  });
+});
+
+describe("xxd 输出目标", () => {
+  it("拒绝 .git 目标", async () => {
+    await fs.mkdir(path.join(root, ".git"));
+    await fs.writeFile(path.join(root, ".git", "config"), "x");
+    expect((await analyze("xxd a.txt .git/config")).decision).toBe("ask");
+  });
+
+  it("拒绝硬链接目标", async () => {
+    await fs.link(path.join(root, "a.txt"), path.join(root, "hard.txt"));
+    expect((await analyze("xxd a.txt hard.txt")).decision).toBe("ask");
+  });
+
+  it("复验输出目标", async () => {
+    const result = await analyze("xxd a.txt new.bin");
+    expect(result.decision).toBe("allow");
+    await fs.mkdir(path.join(root, "new.bin"));
     if (result.decision === "allow") await expect(result.revalidate()).rejects.toThrow("Path target changed");
   });
 });

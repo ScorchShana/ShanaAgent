@@ -4,6 +4,8 @@
 
 - **新增**：Windows 上 Bash 分析器接受工作区内绝对路径的两种无歧义形式——原生盘符 `D:/…` 与 Git Bash 的 MSYS 盘符 `/d/…`。分析阶段归一化为原生绝对路径，沿用同一套真实路径、`.git`、硬链接与执行前复验规则；启动前用 Git Bash 的 `cygpath -am` 复核 MSYS 前缀的挂载映射，不一致仍询问。盘符相对 `D:x`、UNC、反斜杠形式、盘符后冒号（NTFS ADS）、保留设备名与绝对通配符保持人工；Linux/WSL 的绝对路径行为不变。
 
+- **修复**：`xxd` 的第二个文件操作数此前被当作读取，`xxd a.txt out.bin` 可能在 `auto` 下绕过写入目标校验（`.git`、区外、硬链接与同路径读写冲突）。现按写入处理：`xxd a.txt missing.bin` 作为新建文件在 `auto` 放行、`confirm` 询问，已有硬链接或 `.git` 目标询问；纯读取形式 `xxd a.txt`、`xxd a.txt -` 不变。
+
 - **修复**：首个 Run 发出即取消、或流式中途取消时状态栏 Context 变 0。Context 改为 Core 维护的单一权威值，经快照直供状态栏（展示层不再自读 usage 选值）：优先"最近一次可信实测 prompt + 未测量增量估算"，无可信锚点（取消的零占位 usage、压后、/resume 重建等）用全量估算（含系统提示词、工具 Schema 与全部消息）并加 `~` 前缀；未知显 `—`（不再把 null 伪装成 0）。每 Turn、Run 收尾（含取消）、压缩、`/new`、`/resume`、启动同步维护；压后纯估算、新实测落盘自动重新锚定。`compaction.finished` 的 `contextTokens` 估算字段与快照 `contextEstimateTokens`/`contextBaselineTokens` 随之退役；Cache/Speed 累计口径不变。
 
 - **新增**：三态审批模式 `confirm / auto / full`（每 Session 持久化，缺省 auto）。confirm 逐次审批区外读取（skills 只读豁免）、所有 write/edit 和所有 bash。auto 直接放行区内 write/edit，逐次审批区外写入，并使用 Bash 会话授权与本地保守 analyzer 判定 Bash 调用。full 免除审批，保留路径复验、UTF-8、限额与取消边界。使用 `/mode [confirm|auto|full]` 查询或切换，Run 起点冻结模式，状态栏显示当前模式。
