@@ -25,6 +25,7 @@ describe("Bash 命令效果", () => {
     "pwd",
     "printf '%s\\n' hello",
     "cat 'a b.md'",
+    "cat *.txt",
     "wc -l < a.txt",
     "ls docs",
     "grep -nF -- TODO a.txt",
@@ -39,6 +40,10 @@ describe("Bash 命令效果", () => {
     "uniq a.txt",
     "cat a.txt | wc -l",
     "head -n 5 a.txt",
+    "head -n5 a.txt",
+    "head -5 a.txt",
+    "head -20 *.txt",
+    "tail -20 a.txt",
     "tail -n 2 a.txt b.txt",
     "tail -n +2 a.txt",
     "tail -c 3 a.txt",
@@ -68,7 +73,6 @@ describe("Bash 命令效果", () => {
   });
   it.each([
     "cat a.txt && git fetch",
-    "cat *.txt",
     'cat "$HOME/a.txt"',
     "cat '",
     "rm a.txt",
@@ -96,8 +100,6 @@ describe("Bash 命令效果", () => {
     "tail -F a.txt",
     "head -n",
     "head -n x a.txt",
-    "head -n5 a.txt",
-    "head -5 a.txt",
     "head -q a.txt",
     "head ../a.txt",
     "head absent",
@@ -396,6 +398,163 @@ describe("ls 通配符（仅列名字/元数据）", () => {
         process.platform === "win32" ? "junction" : "dir",
       );
       expect((await analyze("ls *")).decision).toBe("allow");
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("只读命令通配符（单层展开并逐项核对）", () => {
+  it.each([
+    "echo *.md",
+    "printf '%s\\n' *.txt",
+    "basename *.txt",
+    "dirname docs/*.md",
+    "test -f a*.txt",
+    "tr -d a*.txt",
+    "cat *.txt",
+    "cat *.md",
+    "cat a?txt",
+    "cat docs/*.md",
+    "cat ./docs/*.md",
+    "wc -l *.txt",
+    "nl -ba *.txt",
+    "tac *.txt",
+    "head -20 *.txt",
+    "head -n 1 *.txt",
+    "tail -5 *.txt",
+    "fold -w 20 *.txt",
+    "fmt -w 20 *.txt",
+    "paste -d , *.txt",
+    "comm *.txt",
+    "join *.txt",
+    "grep -n TODO *.txt",
+    "grep -n 'a*' *.txt",
+    'grep -n "a\\|b" *.md',
+    "rg TODO *.txt",
+    "diff -u *.txt",
+    "cmp *.txt",
+    "md5sum *.txt",
+    "sha1sum *.txt",
+    "sha256sum *.txt",
+    "cksum *.txt",
+    "file *.txt",
+    "stat -c %s *.txt",
+    "realpath *.txt",
+    "readlink *.txt",
+    "od -An -tx1 *.txt",
+    "base64 *.txt",
+    "cut -d , -f 1 *.txt",
+  ])("只读放行 %s", async (command) => {
+    expect((await analyze(command, "confirm")).decision).toBe("allow");
+    expect((await analyze(command)).decision).toBe("allow");
+  });
+
+  it.each([
+    "cat '*.txt'",
+    'cat "*.txt"',
+    "cat docs/*/*.md",
+    "cat ../*.txt",
+    "cat /*",
+    "cat {a,b}.txt",
+    "cat $HOME/*.txt",
+    "cat ~/*.txt",
+    "cat [ab].txt",
+    "cat *.nomatch",
+    "cat *",
+    "touch *.txt",
+    "rm *.txt",
+    "cp *.txt out",
+    "xxd a.txt *.txt",
+    "uniq *.txt",
+    "sed -i '1d' *.txt",
+  ])("询问 %s", async (command) => {
+    expect((await analyze(command)).decision).toBe("ask");
+  });
+
+  it("匹配项以 - 开头时询问（选项注入缓解）", async () => {
+    await fs.writeFile(path.join(root, "-R.txt"), "x");
+    expect((await analyze("cat *.txt")).decision).toBe("ask");
+  });
+
+  it("只读通配符与旧式计数组合的原始搜索命令放行", async () => {
+    await fs.writeFile(path.join(root, "config.toml"), "x");
+    expect(
+      (
+        await analyze(
+          'grep -n "shutdown_grace_s\\|shutdown" docs/*.md config.toml | head -20',
+        )
+      ).decision,
+    ).toBe("allow");
+  });
+
+  it("默认不匹配隐藏项，模式以 . 开头时才纳入", async () => {
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-read-glob-hidden-"));
+    try {
+      await fs.symlink(
+        external,
+        path.join(root, ".hidden.txt"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      expect((await analyze("cat *.txt")).decision).toBe("allow");
+      expect((await analyze("stat .*.txt")).decision).toBe("ask");
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("匹配数量超过上限时询问", async () => {
+    await Promise.all(
+      Array.from({ length: 257 }, (_, index) =>
+        fs.writeFile(path.join(root, `f${String(index).padStart(3, "0")}.txt`), "x"),
+      ),
+    );
+    expect((await analyze("cat *.txt")).decision).toBe("ask");
+  });
+
+  it("前缀目录经符号链接指向区外时询问", async () => {
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-read-glob-external-"));
+    try {
+      await fs.writeFile(path.join(external, "data.md"), "outside");
+      await fs.symlink(
+        external,
+        path.join(root, "linked"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      expect((await analyze("cat linked/*.md")).decision).toBe("ask");
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("匹配项是指向区外的文件链接时询问", async () => {
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-read-glob-file-"));
+    try {
+      await fs.writeFile(path.join(external, "data.txt"), "outside");
+      await fs.symlink(path.join(external, "data.txt"), path.join(root, "linked.txt"));
+      expect((await analyze("cat *.txt")).decision).toBe("ask");
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("revalidate 期间新增匹配项报路径错误", async () => {
+    const result = await analyze("cat *.txt");
+    expect(result.decision).toBe("allow");
+    await fs.writeFile(path.join(root, "c.txt"), "x");
+    if (result.decision === "allow") await expect(result.revalidate()).rejects.toThrow("Path target changed");
+  });
+
+  it.skipIf(process.platform === "win32")("revalidate 期间匹配项变成区外链接报路径错误", async () => {
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-read-glob-swap-"));
+    try {
+      const result = await analyze("cat *.txt");
+      expect(result.decision).toBe("allow");
+      await fs.rm(path.join(root, "a.txt"));
+      await fs.writeFile(path.join(external, "a.txt"), "outside");
+      await fs.symlink(path.join(external, "a.txt"), path.join(root, "a.txt"));
+      if (result.decision === "allow")
+        await expect(result.revalidate()).rejects.toThrow("Path target changed");
     } finally {
       await fs.rm(external, { recursive: true, force: true });
     }

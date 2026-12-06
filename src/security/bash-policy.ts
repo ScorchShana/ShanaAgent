@@ -46,23 +46,101 @@ function check(condition: unknown): asserts condition {
   if (!condition) throw new Unsupported();
 }
 
-function literal(node: Node, glob = false): string {
+// 这些命令没有写入效果；读取文件的命令逐个核对匹配目标。含写入目标的命令（xxd/uniq/sed/cp 等）不在此列。
+const READ_GLOB_COMMANDS = new Set([
+  "echo",
+  "printf",
+  "basename",
+  "dirname",
+  "seq",
+  "test",
+  "tr",
+  "cat",
+  "wc",
+  "nl",
+  "tac",
+  "head",
+  "tail",
+  "fold",
+  "fmt",
+  "paste",
+  "comm",
+  "join",
+  "grep",
+  "rg",
+  "diff",
+  "cmp",
+  "md5sum",
+  "sha1sum",
+  "sha256sum",
+  "cksum",
+  "file",
+  "stat",
+  "realpath",
+  "readlink",
+  "od",
+  "base64",
+  "cut",
+]);
+
+// 双引号内反斜杠只在 $、`、双引号和反斜杠前转义；其余组合保留反斜杠（如 grep 的 \|）。
+function doubleQuoted(node: Node): string | undefined {
+  if (node.type !== "string") return undefined;
+  const text = node.text;
+  if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) return undefined;
+  let value = "";
+  for (let i = 1; i < text.length - 1; i++) {
+    const char = text[i]!;
+    if (char === "\\") {
+      const next = text[i + 1];
+      if (next === undefined) return undefined;
+      if (next === "$" || next === "`" || next === '"' || next === "\\") {
+        value += next;
+        i++;
+      } else {
+        value += char;
+      }
+      continue;
+    }
+    if (char === "$" || char === "`" || char === '"') return undefined;
+    value += char;
+  }
+  return value;
+}
+
+function literal(node: Node, glob = false, quotedGlob = false): string {
   if (node.type === "command_name" && node.children.length === 1) return literal(node.children[0]!);
-  // 引号阻止 bash 展开：含通配符的引号操作数不按 glob 分析，保持询问（仅 ls 提取会传 glob）。
+  // 引号阻止 bash 展开：ls 的引号通配符不按 glob 分析，保持询问。
   if (node.type === "raw_string" && /^'[^']*'$/.test(node.text)) {
-    check(!glob || !/[*?]/.test(node.text));
+    check(!glob || quotedGlob || !/[*?]/.test(node.text));
     return node.text.slice(1, -1);
   }
-  if (node.type === "string" && /^"[^"$`\\]*"$/.test(node.text)) {
-    check(!glob || !/[*?]/.test(node.text));
-    return node.text.slice(1, -1);
+  const double = doubleQuoted(node);
+  if (double !== undefined) {
+    check(!glob || quotedGlob || !/[*?]/.test(double));
+    return double;
   }
-  // glob 仅对 ls 的操作数放宽 *?（bash 展开未引号通配符）；其余命令保持严格字面量。
+  // 未引号通配符只有只读命令会传 glob=true；quotedGlob 允许 grep 等命令保留引号内的 *? 模式。
   check(
     ["word", "number"].includes(node.type) &&
       (glob ? /^[a-zA-Z0-9_./,:+%@=*?-]+$/ : /^[a-zA-Z0-9_./,:+%@=-]+$/).test(node.text),
   );
   return node.text;
+}
+
+function isGlobWord(node: Node): boolean {
+  return ["word", "number"].includes(node.type) && /[*?]/.test(node.text);
+}
+
+function globRegex(pattern: string): RegExp {
+  let source = "";
+  for (const char of pattern) {
+    // ? 放宽为任意长度：不同 locale 下 bash 可能按字节或字符匹配，宁可多展开也不漏掉目标。
+    if (char === "*" || char === "?") source += "[\\s\\S]*";
+    else source += char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  // 大小写不敏感是超集：nocaseglob 或大小写不敏感文件系统下不会漏掉 shell 会展开的目标。
+  return new RegExp(`^${source}$`, "iu");
 }
 
 function checkEnvironment() {
@@ -223,6 +301,38 @@ export const analyzeBash: BashCommandAnalyzer = async (
         }
       });
     }
+    // 只读命令的单层通配符：展开匹配并逐个交给 inspect 核对类型/区内外，再复验匹配集合。
+    // 隐藏项按 bash 默认规则（模式以 . 开头才匹配）；大小写不敏感是超集，避免漏掉 nocaseglob 目标。
+    function expandReadGlob(raw: string): string[] {
+      check(!/[{}~$[\]\\]/.test(raw) && !raw.split("/").includes("..") && !path.isAbsolute(raw));
+      const first = raw.search(/[*?]/);
+      // 首个通配符之后不得再出现 /：限制为单层，避免递归深度不可控。
+      check(first >= 0 && !raw.slice(first).includes("/"));
+      const slash = raw.lastIndexOf("/", first);
+      const dir = inspect(slash >= 0 ? raw.slice(0, slash) : ".", ["dir"]);
+      const pattern = raw.slice(slash + 1);
+      const matchHidden = pattern.startsWith(".");
+      const matcher = globRegex(pattern);
+      const matches = () =>
+        fs
+          .readdirSync(dir.real)
+          .filter((name) => (matchHidden || !name.startsWith(".")) && matcher.test(name))
+          .sort();
+      const names = matches();
+      // 匹配结果以选项形式注入命令行（如 * 匹配出 -R）或数量失控时询问。
+      check(names.length <= 256 && !names.some((name) => name.startsWith("-")));
+      checks.push(async () => {
+        try {
+          const next = matches();
+          check(next.length === names.length && next.every((name, index) => name === names[index]));
+        } catch {
+          throw new PathTargetChangedError();
+        }
+      });
+      if (!names.length) return [raw];
+      const prefix = slash >= 0 ? raw.slice(0, slash + 1) : "";
+      return names.map((name) => prefix + name);
+    }
     function operands(args: string[], options: RegExp) {
       const files: string[] = [];
       let explicit = false;
@@ -293,8 +403,16 @@ export const analyzeBash: BashCommandAnalyzer = async (
       }
       check(c[0]?.type === "command_name");
       const name = literal(c[0]);
-      // 先取命令名再提取操作数：只有 ls 放宽通配符，其余命令的 glob 词在此即拒。
-      const args = c.slice(1).map((n) => literal(n, name === "ls"));
+      // ls 保留自己的前缀校验；只读命令把未引号通配符展开成显式路径，含写入目标的命令仍在提取时拒绝。
+      const readGlob = READ_GLOB_COMMANDS.has(name);
+      const args: string[] = [];
+      for (const node of c.slice(1)) {
+        if (readGlob && isGlobWord(node)) {
+          args.push(...expandReadGlob(literal(node, true, true)));
+        } else {
+          args.push(literal(node, name === "ls", readGlob));
+        }
+      }
       matched.push(node.text);
       const names = commands.get(cwd) ?? new Set<string>();
       names.add(name);
@@ -338,7 +456,7 @@ export const analyzeBash: BashCommandAnalyzer = async (
         case "head":
         case "tail": {
           // 显式位置解析（cut 先例）：operands() 的选项正则只认无值选项，-n N 的值会被误当文件。
-          // 白名单式天然排除 -f/--follow 族、合并 -n5 与 legacy -5；零文件读 stdin（EOF 安全）。
+          // 白名单式排除 -f/--follow 族；分离 -n N/-c N、合并 -n5/-c5 与 legacy -5 均为只读计数。
           const files: string[] = [];
           for (let i = 0; i < args.length; i++) {
             const arg = args[i]!;
@@ -347,6 +465,7 @@ export const analyzeBash: BashCommandAnalyzer = async (
               check(value !== undefined && /^\+?\d+$/.test(value));
               continue;
             }
+            if (/^-[nc]\d+$/.test(arg) || /^-\d+$/.test(arg)) continue;
             check(arg === "-" || !arg.startsWith("-"));
             files.push(arg);
           }
