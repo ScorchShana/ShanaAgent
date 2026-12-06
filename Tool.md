@@ -14,6 +14,7 @@
 - **UTF-8 ground rule**：read/write/edit 只操作 UTF-8 文本；解码失败或含 NUL 即判二进制拒绝，不降级、不覆盖（架构 §5）。carve-out：仅 read/write/edit 受此约束，view_image 是显式二进制只读通道。
 - **路径目标复验**：审批后及读取、破坏性打开、临时文件创建、rename 等关键操作前复验真实目标；变化返回 `Path target changed. Stop and ask user.`，不自动重试。复验与操作间的竞态窗口不承诺抵御。
 - 文件工具按真实路径判断区内外。read/glob/grep/view_image 对 `~/.shana/skills` 享有只读豁免。其余区外文件读写在 confirm/auto 下匹配同一工具、同一真实目标的会话授权，未命中时询问。
+- 路径参数可写工作区相对路径或绝对路径。Windows 另接受 POSIX 风格 `/d/…`（按默认 `X: ↔ /x` 映射转为原生盘符，不做 cygpath 验证）；无盘符的 `/tmp/…`、`/cygdrive/…` 拒绝，UNC `//server/share` 交给系统解析。模型可见的绝对路径统一显示为 `/d/…`（Linux 原样），审批与 TUI/Web 展示同此规则；bash 命令原文、审批 parameters 与会话记录保留模型原始参数。
 - 结果路径的显示转义仅作用于展示，调用历史保留原文；模型再次调用前须还原真实路径。
 
 ## 审批模式（confirm / auto / full）
@@ -30,7 +31,7 @@
 
 ## glob
 
-globby 递归路径搜索，结果 newest first，每行一个路径。不跟随目录符号链接，文件符号链接返回；尊重 .gitignore，含非忽略隐藏文件，排除 .git/。搜索路径为相对时结果相对工作区，绝对搜索路径返回绝对路径。上限 200 文件且总输出 24000 字符；超时 `globTimeoutMs`（默认 30s）。`(No files found)` 是完成的空结果。
+globby 递归路径搜索，结果 newest first，每行一个路径。不跟随目录符号链接，文件符号链接返回；尊重 .gitignore，含非忽略隐藏文件，排除 .git/。搜索路径为相对时结果相对工作区，绝对搜索路径返回 POSIX 风格绝对路径（Windows `/d/…`）。上限 200 文件且总输出 24000 字符；超时 `globTimeoutMs`（默认 30s）。`(No files found)` 是完成的空结果。
 
 ## grep
 

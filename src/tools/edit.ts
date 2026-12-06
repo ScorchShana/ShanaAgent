@@ -109,7 +109,7 @@ export async function editFileContent(
   const replacements = args.replaceAll ? ` (${count} ${count === 1 ? "replacement" : "replacements"})` : "";
   return {
     status: "success",
-    content: `Successfully edited ${formatSuccessPath(args.path)}${replacements}.`,
+    content: `Successfully edited ${formatSuccessPath(context.pathPolicy?.displayPath(args.path) ?? args.path)}${replacements}.`,
     priorContent,
   };
 }

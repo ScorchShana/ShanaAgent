@@ -141,6 +141,12 @@ function formatArgumentValue(value: unknown): string {
   return /[\s"]/u.test(text) ? `"${text.replaceAll('"', '\\"')}"` : text;
 }
 
+// 浏览器端不得依赖 Node/workspace；只把无歧义的盘符路径转为 /d/...，其余原样。
+function displayPathArgument(value: string): string {
+  const match = /^([A-Za-z]):[\\/]/.exec(value);
+  return match ? `/${match[1]!.toLowerCase()}${value.slice(2).replace(/\\/g, "/")}` : value;
+}
+
 function toolArguments(call: ConversationToolCall): string {
   if (call.parse?.status !== "parsed") return "参数解析失败";
   if (call.name === "bash") return "";
@@ -152,6 +158,7 @@ function toolArguments(call: ConversationToolCall): string {
     let value = args[field] ?? defaults[field];
     if (field === "path") value ??= ".";
     if (value === undefined) continue;
+    if (field === "path" && typeof value === "string") value = displayPathArgument(value);
     parts.push(`${field}=${formatArgumentValue(value)}`);
   }
   return parts.join(" ");

@@ -119,7 +119,14 @@ export const FOOTER_ROWS = 2;
 export function formatWorkspacePath(workspace: string, home: string, width: number, redact: (text: string) => string = (text) => text): string {
   const paths = /^[A-Za-z]:[\\/]|^\\\\/.test(workspace) ? path.win32 : path.posix;
   let value = paths.normalize(workspace);
-  const relative = paths.relative(home, value);
+  // /d/... 是 Windows 的另一种写法，仍按大小写不敏感比较（工作区路径本身已小写化）。
+  // 只有两侧都是 /x/ 形式才启用，避免把 Linux 上真实的大小写敏感路径误判。
+  const msysForm = (candidate: string): boolean => /^\/[A-Za-z](\/|$)/.test(candidate);
+  const windowsForm = msysForm(value) && msysForm(home);
+  const relative = paths.relative(
+    windowsForm ? home.toLowerCase() : home,
+    windowsForm ? value.toLowerCase() : value,
+  );
   if (home && (relative === "" || (relative !== ".." && !relative.startsWith(".." + paths.sep) && !paths.isAbsolute(relative))))
     value = relative ? `~${paths.sep}${relative}` : "~";
   value = sanitizeDisplayText(redact(sanitizeDisplayText(value))).replaceAll("\n", " ");

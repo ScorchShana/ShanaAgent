@@ -1,4 +1,5 @@
 import type { PathPolicy, ResolvedToolPath } from "./path-policy.js";
+import { toDisplayPath } from "../workspace.js";
 import {
   defaultNeedsApproval,
   type ReadToolAction,
@@ -32,6 +33,8 @@ export interface ApprovalRequest {
   operation?: WriteToolAction["operation"];
   /** path-policy 解析后的真实路径，不含模型自报描述 */
   paths: string[];
+  /** 与 paths 同序的展示形式（Windows /d/...）；安全逻辑仍只用 paths */
+  displayPaths: string[];
   /** 任一真实路径落在工作区外 */
   touchesOutsideWorkspace: boolean;
   command?: string;
@@ -54,11 +57,16 @@ export type PermissionVerdict =
     }
   | { outcome: "ask"; request: ApprovalRequest };
 
-function readFields(action: ReadToolAction) {
+function readFields(subject: ToolCallSubject, action: ReadToolAction) {
   return {
     paths: action.paths.map((target) => target.realPath),
+    displayPaths: action.paths.map((target) => displayPath(subject, target)),
     touchesOutsideWorkspace: action.paths.some((target) => !target.insideWorkspace),
   };
+}
+
+function displayPath(subject: ToolCallSubject, target: ResolvedToolPath): string {
+  return subject.pathPolicy?.displayPath(target.realPath) ?? toDisplayPath(target.realPath);
 }
 
 function fileGrant(subject: ToolCallSubject, targets: ResolvedToolPath[]): ApprovalGrantKey | null {
@@ -89,11 +97,12 @@ function buildApprovalRequest(subject: ToolCallSubject): ApprovalRequest {
   const action = subject.action;
 
   if (action.type === "read") {
-    const { paths, touchesOutsideWorkspace } = readFields(action);
+    const { paths, displayPaths, touchesOutsideWorkspace } = readFields(subject, action);
     return {
       ...base,
       access: "read",
       paths,
+      displayPaths,
       touchesOutsideWorkspace,
       grantKey: fileGrant(subject, action.paths),
     };
@@ -105,6 +114,7 @@ function buildApprovalRequest(subject: ToolCallSubject): ApprovalRequest {
       access: "write",
       operation: action.operation,
       paths: [action.path.realPath],
+      displayPaths: [displayPath(subject, action.path)],
       touchesOutsideWorkspace: !action.path.insideWorkspace,
       grantKey: fileGrant(subject, [action.path]),
     };
@@ -115,13 +125,21 @@ function buildApprovalRequest(subject: ToolCallSubject): ApprovalRequest {
       ...base,
       access: "shell",
       paths: [],
+      displayPaths: [],
       touchesOutsideWorkspace: false,
       command: action.command,
       grantKey: { kind: "shell_command", command: action.command },
     };
   }
 
-  return { ...base, access: "unknown", paths: [], touchesOutsideWorkspace: false, grantKey: null };
+  return {
+    ...base,
+    access: "unknown",
+    paths: [],
+    displayPaths: [],
+    touchesOutsideWorkspace: false,
+    grantKey: null,
+  };
 }
 
 export function withGrant(grants: SessionGrants, key: ApprovalGrantKey): SessionGrants {

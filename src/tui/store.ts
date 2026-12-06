@@ -54,10 +54,14 @@ export function approvalChoices(approval: PendingApproval | null) {
   if (approval?.onceOnly) return APPROVAL_CHOICES.filter((choice) => choice.decision !== "session");
   const key = approval?.summary?.grantKey;
   if (!key) return APPROVAL_CHOICES;
+  const shown = (path: string): string => {
+    const index = approval?.summary?.paths.indexOf(path) ?? -1;
+    return index >= 0 ? (approval?.summary?.displayPaths?.[index] ?? path) : path;
+  };
   const scope =
     key.kind === "shell_command"
       ? key.command
-      : [...(key.workspace ? ["工作区"] : []), ...key.paths].join("、");
+      : [...(key.workspace ? ["工作区"] : []), ...key.paths.map(shown)].join("、");
   const label = `本会话允许 ${approval.toolName} · ${sanitizeDisplayText(scope).replaceAll("\n", " ")}`;
   return APPROVAL_CHOICES.map((choice) => (choice.decision === "session" ? { ...choice, label } : choice));
 }

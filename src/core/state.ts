@@ -20,6 +20,7 @@ export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 export interface ApprovalSummary {
   grantKey?: ApprovalGrantKey | null;
   paths: string[];
+  displayPaths?: string[];
   touchesOutsideWorkspace: boolean;
   operation?: string;
   command?: string;

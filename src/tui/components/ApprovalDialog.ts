@@ -12,7 +12,7 @@ import { wrapDisplay } from "./DiffView.js";
 export function approvalSummaryLines(approval: PendingApproval, width?: number, includeCommand = true): string[] {
   return [
     approval.summary?.operation,
-    ...(approval.summary?.paths ?? []),
+    ...(approval.summary?.displayPaths ?? approval.summary?.paths ?? []),
     includeCommand ? approval.summary?.command : undefined,
     approval.summary?.touchesOutsideWorkspace ? "工作区外路径" : undefined,
     ["write", "edit"].includes(approval.toolName) ? "预览非写入时刻快照" : undefined,

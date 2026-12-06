@@ -97,3 +97,35 @@ it("shows the session grant scope for workspace writes and outside search roots"
   expect(choices("write", "/workspace", [])[1]?.label).toContain("write · 工作区");
   expect(choices("grep", undefined, ["/other"])[1]?.label).toContain("grep · /other");
 });
+
+it("优先展示 displayPaths 而保留 paths 供内部使用", () => {
+  const approval: PendingApproval = {
+    id: "a",
+    toolCallId: "c",
+    toolName: "write",
+    summary: {
+      paths: ["C:\\ws\\a.txt"],
+      displayPaths: ["/c/ws/a.txt"],
+      touchesOutsideWorkspace: false,
+      operation: "overwrite",
+    },
+  };
+  const lines = approvalSummaryLines(approval, 80);
+  expect(lines).toContain("/c/ws/a.txt");
+  expect(lines).not.toContain("C:\\ws\\a.txt");
+});
+
+it("会话授权标签把授权键路径映射为 displayPaths", () => {
+  const choices = approvalChoices({
+    id: "a",
+    toolCallId: "c",
+    toolName: "grep",
+    summary: {
+      paths: ["/other/file"],
+      displayPaths: ["/c/other/file"],
+      touchesOutsideWorkspace: true,
+      grantKey: { kind: "file", toolName: "grep", paths: ["/other/file"] },
+    },
+  });
+  expect(choices[1]?.label).toContain("grep · /c/other/file");
+});

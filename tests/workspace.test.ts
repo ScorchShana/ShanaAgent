@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { deriveWorkspaceIdentity, normalizeWorkspacePath } from "../src/workspace.js";
+import { deriveWorkspaceIdentity, fromDisplayPath, normalizeWorkspacePath, toDisplayPath } from "../src/workspace.js";
 
 const tmpDirs: string[] = [];
 
@@ -69,5 +69,43 @@ describe("workspace identity", () => {
   it("Windows 路径规范化：反斜杠、大小写、尾部分隔符", () => {
     const normalized = normalizeWorkspacePath("C:\\Foo\\Bar\\\\", "win32");
     expect(normalized).toBe("c:/foo/bar");
+  });
+});
+
+describe("POSIX 展示路径", () => {
+  it.each([
+    ["D:/work/A.ts", "/d/work/A.ts"],
+    ["D:\\work\\A.ts", "/d/work/A.ts"],
+    ["/D/work", "/d/work"],
+    ["/d", "/d"],
+    ["D:/", "/d/"],
+    ["//server/share/x", "//server/share/x"],
+    ["src\\a.ts", "src/a.ts"],
+    ["a.ts", "a.ts"],
+  ])("win32 %s -> %s", (input, expected) => {
+    expect(toDisplayPath(input, "win32")).toBe(expected);
+  });
+
+  it("幂等，且 Linux 原样返回", () => {
+    expect(toDisplayPath(toDisplayPath("D:\\a\\b", "win32"), "win32")).toBe("/d/a/b");
+    expect(toDisplayPath("/home/me/a.ts", "linux")).toBe("/home/me/a.ts");
+    expect(toDisplayPath("D:/a", "linux")).toBe("D:/a");
+  });
+
+  it.each([
+    ["/d/work", "D:/work"],
+    ["/D", "D:/"],
+    ["/d", "D:/"],
+    ["/tmp/x", undefined],
+    ["/cygdrive/d/x", undefined],
+    ["//server/share", undefined],
+    ["D:/x", undefined],
+    ["src/a.ts", undefined],
+  ])("win32 fromDisplayPath %s -> %s", (input, expected) => {
+    expect(fromDisplayPath(input, "win32")).toBe(expected);
+  });
+
+  it("Linux 不把 /d 当作盘符", () => {
+    expect(fromDisplayPath("/d/work", "linux")).toBeUndefined();
   });
 });

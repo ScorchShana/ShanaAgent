@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fromDisplayPath, toDisplayPath } from "../workspace.js";
 
 export class PathPolicyError extends Error {
   constructor(
@@ -32,6 +33,7 @@ export interface PathPolicy {
   platform: NodeJS.Platform;
   resolve(rawPath: string): ResolvedToolPath;
   isInside(candidateRealPath: string): boolean;
+  displayPath(value: string): string;
 }
 
 function stripNamespacedPrefix(value: string, platform: NodeJS.Platform): string {
@@ -126,7 +128,15 @@ export function createPathPolicy(
     if (rawPath.includes("\0")) {
       throw new PathPolicyError("path must not contain NUL bytes");
     }
-    const absolutePath = path.resolve(workspaceRoot, rawPath);
+    // win32 下模型常按 Git Bash 习惯给出 /d/...；这里先转回原生盘符再走 realpath 校验。
+    // 无盘符的 /tmp 等 MSYS 路径无法安全映射，按非法路径拒绝；//server/share 交给 Node。
+    let input = rawPath;
+    if (platform === "win32" && rawPath.startsWith("/") && !rawPath.startsWith("//")) {
+      const converted = fromDisplayPath(rawPath, platform);
+      if (converted === undefined) throw new PathPolicyError("Path syntax is not supported.", "EINVAL");
+      input = converted;
+    }
+    const absolutePath = path.resolve(workspaceRoot, input);
     let exists = false;
     let isSymlink = false;
     try {
@@ -176,7 +186,14 @@ export function createPathPolicy(
     };
   }
 
-  return { workspaceRoot, skillsRoot, platform, resolve, isInside: inside };
+  return {
+    workspaceRoot,
+    skillsRoot,
+    platform,
+    resolve,
+    isInside: inside,
+    displayPath: (value) => toDisplayPath(value, platform),
+  };
 }
 
 export class PathTargetChangedError extends PathPolicyError {

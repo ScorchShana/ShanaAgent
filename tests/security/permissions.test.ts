@@ -12,6 +12,7 @@ import {
   type PermissionVerdict,
 } from "../../src/security/permissions.js";
 import { createToolRegistry, type ToolAction } from "../../src/tools/registry.js";
+import { toDisplayPath } from "../../src/workspace.js";
 import { parseSettings } from "../../src/llm/settings-store.js";
 import { detectShell } from "../../src/tools/shell.js";
 import {
@@ -182,6 +183,7 @@ describe("write/edit：confirm 人工、auto 区内放行区外人工、full 全
       touchesOutsideWorkspace: true,
       grantKey: { kind: "file" },
       paths: [path.join(fs.realpathSync.native(parent), "target.txt")],
+      displayPaths: [toDisplayPath(path.join(fs.realpathSync.native(parent), "target.txt"))],
     });
 
     fs.writeFileSync(outsideFile, "original");

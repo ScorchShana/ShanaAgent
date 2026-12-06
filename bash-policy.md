@@ -79,6 +79,6 @@ Git 查询核对真实工作树、工作树专属 Git 目录和公共元数据�
 - 从 Bash 实际使用的工作目录出发，检查路径参数和重定向目标。`cp input.txt out/` 的最终写入目标是 `out/input.txt`。`echo '$HOME'` 的参数是字面文本，`cat "$HOME/a.txt"` 的参数是动态文件路径。
 - 已有目标核对真实路径和文件类型。新建目标从最近的现存父目录向下核对。拟自动执行的调用在启动前复验已确定的路径。写入目标同时按词法路径和真实路径拒绝 `.git`，防止 `.git` 符号链接/junction 指向区内目录后绕过检查。
 - `rg` 只复验搜索根；默认不跟随符号链接，因此根目录内后续新增的符号链接不会被递归读取。`rg` 仍可能读取全局或父级 `.gitignore`、工作区内 `.ignore`/`.gitignore` 及其符号链接目标作为忽略元数据；当前不输出这些文件的内容，也不把该元数据读取纳入路径复验，这是受限 `rg` 的已知残余边界。`sed -i` 额外复验最终目标的文件身份与硬链接数，但复验与执行间仍可能发生并发修改，临时文件/rename 的残余窗口与既有 TOCTOU 声明同级。
-- Windows 使用 Git Bash，Linux/WSL 使用系统 Bash。首版优先覆盖含义明确的字面量相对路径；Windows 另接受工作区内 `D:/…`（原生盘符）与 `/d/…`（MSYS 盘符）两种绝对形式，分析阶段归一化为原生路径，启动前用 `cygpath -am` 确认 MSYS 前缀的挂载映射。其他绝对路径仅在可以按同一平台的 Bash 语义确认真实目标时，才适用相同的区内规则。
+- Windows 使用 Git Bash，Linux/WSL 使用系统 Bash。首版优先覆盖含义明确的字面量相对路径；Windows 另接受工作区内 `D:/…`（原生盘符）与 `/d/…`（MSYS 盘符）两种绝对形式，分析阶段归一化为原生路径，启动前用 `cygpath -am` 确认 MSYS 前缀的挂载映射。其他绝对路径仅在可以按同一平台的 Bash 语义确认真实目标时，才适用相同的区内规则。文件工具（read/glob/grep/write/edit/view_image）共用默认 `X: ↔ /x` 词法映射接受 `/d/…`，但不在启动前调用 `cygpath`；自定义挂载下可能与实际 Git Bash 映射不一致，这是已接受的差异。
 
 命令与选项的具体识别范围见 [`src/security/bash-policy.ts`](./src/security/bash-policy.ts)，Git 范围核验见 [`src/security/bash-git-policy.ts`](./src/security/bash-git-policy.ts)。

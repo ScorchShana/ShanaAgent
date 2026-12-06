@@ -24,7 +24,7 @@ Use offset and limit to read specific sections.
           "type": "integer",
         },
         "path": {
-          "description": "File path relative to the workspace or absolute.",
+          "description": "File path relative to the workspace, or absolute (POSIX-style /d/... is accepted on Windows).",
           "minLength": 1,
           "type": "string",
         },
@@ -43,7 +43,7 @@ Use offset and limit to read specific sections.
       "additionalProperties": false,
       "properties": {
         "path": {
-          "description": "Search directory, workspace-relative or absolute. Defaults to the workspace root.",
+          "description": "Search directory, workspace-relative or absolute (POSIX-style /d/... is accepted on Windows). Defaults to the workspace root.",
           "minLength": 1,
           "type": "string",
         },
@@ -79,7 +79,7 @@ Use offset and limit to read specific sections.
           "type": "integer",
         },
         "path": {
-          "description": "File or directory relative to the workspace or absolute. Defaults to the workspace root.",
+          "description": "File or directory workspace-relative or absolute (POSIX-style /d/... is accepted on Windows). Defaults to the workspace root.",
           "minLength": 1,
           "type": "string",
         },
@@ -107,7 +107,7 @@ Use offset and limit to read specific sections.
           "type": "string",
         },
         "path": {
-          "description": "File path relative to the workspace or absolute.",
+          "description": "File path relative to the workspace, or absolute (POSIX-style /d/... is accepted on Windows).",
           "minLength": 1,
           "type": "string",
         },
@@ -136,7 +136,7 @@ Use offset and limit to read specific sections.
           "type": "string",
         },
         "path": {
-          "description": "Existing file path relative to the workspace or absolute.",
+          "description": "Existing file path relative to the workspace, or absolute (POSIX-style /d/... is accepted on Windows).",
           "minLength": 1,
           "type": "string",
         },
@@ -188,7 +188,7 @@ Use offset and limit to read specific sections.
       "additionalProperties": false,
       "properties": {
         "path": {
-          "description": "Image file path relative to the workspace or absolute.",
+          "description": "Image file path relative to the workspace, or absolute (POSIX-style /d/... is accepted on Windows).",
           "minLength": 1,
           "type": "string",
         },

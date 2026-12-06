@@ -284,3 +284,14 @@ describe("view_image 权限与条件注册", () => {
     expect(result.content).toBe('Error: Unknown tool "view_image". Not executed.');
   });
 });
+describe("绝对路径回显", () => {
+  it("win32 下盘符路径回显为 /d/...", async () => {
+    if (process.platform !== "win32") return;
+    const root = makeWorkspace();
+    const absolute = writeFileAt(root, "a.png", pngBytes());
+    const policy = createPathPolicy(root);
+    const result = await viewImageFile({ path: absolute }, policy.resolve(absolute), { pathPolicy: policy });
+    expect(result.status).toBe("success");
+    expect(result.content.startsWith(`<path>${policy.displayPath(absolute)}</path>`)).toBe(true);
+  });
+});

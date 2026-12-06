@@ -18,6 +18,7 @@ import { REASONING_EFFORTS } from "../llm/model-config-store.js";
 import { TuiStore, approvalChoices, formatDuration, sanitizeDisplayText } from "./store.js";
 import { theme, markdownTheme, selectTheme, editorTheme, MESSAGE_GAP } from "./theme.js";
 import { BottomSelector } from "./components/BottomSelector.js";
+import { toDisplayPath } from "../workspace.js";
 const EDITOR_MIN_SIZE = 3;
 
 class SingleLineText extends Text {
@@ -76,7 +77,11 @@ export class TuiApp {
     readonly store: TuiStore,
     readonly tui: TuiAltScreen,
   ) {
-    this.status = new StatusBar(store.getSnapshot(), { workspacePath: store.workspace, homeDirectory: homedir(), redact: (text) => store.redact(text) });
+    this.status = new StatusBar(store.getSnapshot(), {
+      workspacePath: toDisplayPath(store.workspace),
+      homeDirectory: toDisplayPath(homedir()),
+      redact: (text) => store.redact(text),
+    });
     this.editor = new Editor(tui, editorTheme, {
       clearOnSubmit: false,
       minVisibleLines: store.settings.promptVisibleRows,

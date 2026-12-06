@@ -923,7 +923,8 @@ function renderApproval(approval: ControllerSnapshot["pendingApproval"]): void {
   card.append(node("strong", "", `等待审批 · ${approval.toolName}`));
   if (approvalUnknownId === approval.id)
     card.append(node("p", "error", "上一次审批结果未确认；当前仍待审批，请确认后再操作。"));
-  for (const path of approval.summary?.paths ?? []) card.append(node("p", "", path));
+  for (const path of approval.summary?.displayPaths ?? approval.summary?.paths ?? [])
+    card.append(node("p", "", path));
   if (approval.summary?.command) card.append(node("pre", "", approval.summary.command));
   if (requiresDiff) {
     if (preview?.rows) card.append(diffView(preview.rows));

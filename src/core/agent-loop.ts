@@ -218,6 +218,7 @@ export async function createAgentSession(options: AgentSessionOptions): Promise<
           summary: {
             grantKey: request.grantKey,
             paths: request.paths,
+            displayPaths: request.displayPaths,
             touchesOutsideWorkspace: request.touchesOutsideWorkspace,
             ...(request.operation ? { operation: request.operation } : {}),
             ...(request.command !== undefined ? { command: request.command } : {}),

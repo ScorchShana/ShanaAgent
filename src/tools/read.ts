@@ -35,11 +35,11 @@ export function displayPath(value: string): string {
   );
 }
 
-export function validateReadPathBudget(args: ReadArguments): string | undefined {
+export function validateReadPathBudget(args: ReadArguments, shown: string = args.path): string | undefined {
   const last = args.offset + args.limit - 1;
   const next = args.offset + args.limit;
   const status = `(Showing lines ${args.offset}-${last}; char limit reached. Use offset=${next} to continue. ${args.limit} ${args.limit === 1 ? "line" : "lines"} truncated.)`;
-  const wrapper = [`<path>${displayPath(args.path)}</path>`, "<content>", "</content>", status].join("\n");
+  const wrapper = [`<path>${displayPath(shown)}</path>`, "<content>", "</content>", status].join("\n");
   return Array.from(wrapper).length > READ_MAX_OUTPUT_CHARS ? "path is too long. Not executed." : undefined;
 }
 
@@ -64,9 +64,10 @@ async function* fileLines(stream: fs.ReadStream): AsyncGenerator<Buffer> {
 export async function readFileRange(
   args: ReadArguments,
   target: ResolvedToolPath,
-  context?: Pick<ToolContext, "signal" | "assertPathTarget" | "onDiagnostic">,
+  context?: Pick<ToolContext, "signal" | "assertPathTarget" | "onDiagnostic" | "pathPolicy">,
 ): Promise<ToolOutcome> {
-  const pathError = validateReadPathBudget(args);
+  const shown = context?.pathPolicy ? context.pathPolicy.displayPath(args.path) : args.path;
+  const pathError = validateReadPathBudget(args, shown);
   if (pathError) return error(pathError, "path");
   if (context?.signal?.aborted) return error("Cancelled by user.", "cancelled");
   if (target.danglingSymlink) return error("Broken symbolic link.");
@@ -88,7 +89,7 @@ export async function readFileRange(
   let stop: "line" | "char" | undefined;
   const wrap = (status: string): string =>
     [
-      `<path>${displayPath(args.path)}</path>`,
+      `<path>${displayPath(shown)}</path>`,
       "<content>",
       ...selected.map((line) => `${line.number}:${line.text.length > 0 ? ` ${line.text}` : ""}`),
       "</content>",

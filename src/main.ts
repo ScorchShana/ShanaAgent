@@ -19,6 +19,7 @@ import { TuiStore } from "./tui/store.js";
 import { TuiApp } from "./tui/app.js";
 import { onTranscodeReady, transcodeToPng } from "./tui/image-transcoder.js";
 import { WebServer } from "./web/server.js";
+import { toDisplayPath } from "./workspace.js";
 
 export const App = TuiApp;
 
@@ -208,7 +209,7 @@ export async function createWebApplication(result: BootstrapResult, port: number
   try {
     server = new WebServer(runtime, {
       port,
-      workspacePath: result.workspace.path,
+      workspacePath: toDisplayPath(result.workspace.path),
       editMaxFileBytes: result.settings.editMaxFileBytes,
     });
     await server.start();

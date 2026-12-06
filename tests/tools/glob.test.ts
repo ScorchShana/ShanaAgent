@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { searchGlob, validateGlobPattern } from "../../src/tools/glob.js";
 import { createPathPolicy } from "../../src/security/path-policy.js";
+import { toDisplayPath } from "../../src/workspace.js";
 import type { ToolContext } from "../../src/tools/registry.js";
 import { cleanupTempDirs, createDirLink, makeWorkspace, writeFileAt } from "./helpers.js";
 
@@ -37,7 +38,9 @@ describe("glob confirmed matching", () => {
     expect((await search(root, "sub")).content).toBe("sub/c.ts\nsub/deep/d.ts");
     expect((await search(root, "**/*.ts", {}, "sub")).content).toBe("sub/c.ts\nsub/deep/d.ts");
     expect((await search(root, "**/*.ts", {}, path.join(root, "sub"))).content).toBe(
-      ["sub/c.ts", "sub/deep/d.ts"].map((p) => path.join(root, p).split(path.sep).join("/")).join("\n"),
+      ["sub/c.ts", "sub/deep/d.ts"]
+        .map((p) => toDisplayPath(path.join(root, p)))
+        .join("\n"),
     );
   });
 
@@ -190,4 +193,15 @@ it("花括号字符类保持字面匹配而不展开", async () => {
     fs.utimesSync(name, 1000, 1000);
   }
   expect((await search(root, "[{,}].ts")).content).toBe(",.ts\n{.ts\n}.ts");
+});
+
+describe("MSYS 搜索根（win32）", () => {
+  it("接受 /d/... 作为 path 并输出 POSIX 绝对结果", async () => {
+    if (process.platform !== "win32") return;
+    const root = fixture();
+    const shown = toDisplayPath(root);
+    const result = await search(root, "*.ts", {}, shown);
+    expect(result.status).toBe("success");
+    expect(result.content.split("\n")).toContain(`${shown}/a.ts`);
+  });
 });

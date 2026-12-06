@@ -405,3 +405,28 @@ it("grep forwards malformed output exceptions without adding the output to the r
     expect.objectContaining({ stage: "grep.parse", error: expect.any(SyntaxError) }),
   );
 });
+
+describe("区外绝对结果（win32）", () => {
+  it("区外搜索并以 /d/... 形式回显绝对路径", async () => {
+    if (process.platform !== "win32") return;
+    const parent = tempDir("shana-grep-meta-");
+    const root = path.join(parent, "ws");
+    fs.mkdirSync(root);
+    writeFileAt(root, "inside.txt", "needle\n");
+    const outside = writeFileAt(parent, "outside.txt", "needle\n");
+    const policy = createPathPolicy(root);
+    const shownRoot = policy.displayPath(parent);
+    const target = policy.resolve(shownRoot);
+    expect(target.insideWorkspace).toBe(false);
+
+    const result = await searchFiles(
+      { pattern: "needle", path: shownRoot },
+      target,
+      { workspaceRoot: root, pathPolicy: policy, platform: process.platform },
+    );
+    expect(result.status).toBe("success");
+    const lines = result.content.split("\n");
+    expect(lines).toContain(`${policy.displayPath(outside)}:1: needle`);
+    expect(lines).toContain("inside.txt:1: needle");
+  });
+});

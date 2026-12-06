@@ -11,7 +11,7 @@ import type {
   SessionRunOutcome,
   StoredAssistantMessage,
 } from "../../../src/sessions/records.js";
-import { StatusBar, sessionContextMetrics, contextSegment } from "../../../src/tui/components/StatusBar.js";
+import { StatusBar, sessionContextMetrics, contextSegment, formatWorkspacePath } from "../../../src/tui/components/StatusBar.js";
 import { TuiStore, type TuiState } from "../../../src/tui/store.js";
 import { makeAssistantMessage, makeModelSnapshot } from "../../sessions/helpers.js";
 const stores: TuiStore[] = [];
@@ -767,4 +767,11 @@ it("hides the whole speed segment when the line would exceed the width", () => {
   expect(tight.lastFrame()).toContain("Cache: 0.0%");
   expect((tight.lastFrame() ?? "").split("\n")).toHaveLength(2);
   tight.unmount();
+});
+
+it("POSIX 展示形式的工作区可用 ~ 缩短并按宽度截断", () => {
+  expect(formatWorkspacePath("/c/Users/me/proj", "/c/Users/me", 80)).toBe("~/proj");
+  expect(formatWorkspacePath("/c/users/lucas/proj", "/c/Users/Lucas", 80)).toBe("~/proj");
+  expect(formatWorkspacePath("/d/study/very/long/project/name", "/c/Users/me", 15)).toBe("/…/project/name");
+  expect(formatWorkspacePath("/d/study/ws", "/c/Users/me", 80)).toBe("/d/study/ws");
 });

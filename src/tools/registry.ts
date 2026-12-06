@@ -300,7 +300,8 @@ const readTool = defineTool<ReadArguments>({
       path: {
         type: "string",
         minLength: 1,
-        description: "File path relative to the workspace or absolute.",
+        description:
+          "File path relative to the workspace, or absolute (POSIX-style /d/... is accepted on Windows).",
       },
       offset: {
         type: "integer",
@@ -328,7 +329,7 @@ const readTool = defineTool<ReadArguments>({
     return { path, offset, limit };
   },
   prepare(args, context) {
-    const error = validateReadPathBudget(args);
+    const error = validateReadPathBudget(args, context.pathPolicy.displayPath(args.path));
     if (error) throw new ToolArgumentError(error);
     const target = context.pathPolicy.resolve(args.path);
     return {
@@ -353,7 +354,8 @@ const globTool = defineTool<GlobArguments>({
       path: {
         type: "string",
         minLength: 1,
-        description: "Search directory, workspace-relative or absolute. Defaults to the workspace root.",
+        description:
+          "Search directory, workspace-relative or absolute (POSIX-style /d/... is accepted on Windows). Defaults to the workspace root.",
       },
     },
     required: ["pattern"],
@@ -392,7 +394,7 @@ const grepTool = defineTool<GrepArguments>({
         type: "string",
         minLength: 1,
         description:
-          "File or directory relative to the workspace or absolute. Defaults to the workspace root.",
+          "File or directory workspace-relative or absolute (POSIX-style /d/... is accepted on Windows). Defaults to the workspace root.",
       },
       glob: {
         type: "string",
@@ -440,7 +442,8 @@ const writeTool = defineTool<WriteArguments>({
       path: {
         type: "string",
         minLength: 1,
-        description: "File path relative to the workspace or absolute.",
+        description:
+          "File path relative to the workspace, or absolute (POSIX-style /d/... is accepted on Windows).",
       },
       content: {
         type: "string",
@@ -480,7 +483,8 @@ const editTool = defineTool<EditArguments>({
       path: {
         type: "string",
         minLength: 1,
-        description: "Existing file path relative to the workspace or absolute.",
+        description:
+          "Existing file path relative to the workspace, or absolute (POSIX-style /d/... is accepted on Windows).",
       },
       old_string: {
         type: "string",
@@ -529,7 +533,8 @@ const viewImageTool = defineTool<ViewImageArguments>({
       path: {
         type: "string",
         minLength: 1,
-        description: "Image file path relative to the workspace or absolute.",
+        description:
+          "Image file path relative to the workspace, or absolute (POSIX-style /d/... is accepted on Windows).",
       },
     },
     required: ["path"],

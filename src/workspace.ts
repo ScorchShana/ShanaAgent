@@ -12,6 +12,32 @@ export interface WorkspaceIdentity {
   hash: string;
 }
 
+// 模型可见路径统一为 MSYS 风格：Windows 显示 /d/...，Linux 原样。
+// 纯词法转换，按默认 X: ↔ /x 映射，不查询挂载表（bash 策略另行逐次 cygpath 验证）。
+export function toDisplayPath(value: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32") return value;
+  const slashed = value.replace(/\\/g, "/");
+  if (slashed.startsWith("//")) return slashed;
+  const drive = /^([A-Za-z]):\//.exec(slashed);
+  if (drive) return `/${drive[1]!.toLowerCase()}${slashed.slice(2)}`;
+  const msys = /^\/([A-Za-z])(\/|$)/.exec(slashed);
+  if (msys) return `/${msys[1]!.toLowerCase()}${slashed.slice(2)}`;
+  return slashed;
+}
+
+// toDisplayPath 的逆转换；无盘符的 /tmp、/cygdrive/... 返回 undefined（文件工具拒绝）。
+export function fromDisplayPath(
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (platform !== "win32") return undefined;
+  const slashed = value.replace(/\\/g, "/");
+  const match = /^\/([A-Za-z])(\/|$)/.exec(slashed);
+  if (!match) return undefined;
+  const rest = slashed.slice(match[2] === "/" ? 3 : 2);
+  return `${match[1]!.toUpperCase()}:/${rest}`;
+}
+
 function normalizeWindowsPath(p: string): string {
   let normalized = p.replace(/\\/g, "/").toLowerCase();
   normalized = normalized.replace(/\/+/g, "/");

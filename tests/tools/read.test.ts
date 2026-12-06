@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPathPolicy } from "../../src/security/path-policy.js";
 import { readFileRange, validateReadPathBudget, READ_MAX_LIMIT } from "../../src/tools/read.js";
+import { toDisplayPath } from "../../src/workspace.js";
 import {
   call,
   cleanupTempDirs,
@@ -320,4 +321,19 @@ it("a failing diagnostic sink cannot replace a read failure", async () => {
   } finally {
     spy.mockRestore();
   }
+});
+
+describe("绝对路径回显", () => {
+  it("win32 下盘符路径统一显示为 /d/...，相对路径保持原样", async () => {
+    if (process.platform !== "win32") return;
+    const root = makeWorkspace();
+    const absolute = writeFileAt(root, "abs.txt", "alpha\n");
+    const executor = makeExecutor(root);
+
+    const shownAbsolute = await executor.execute(call("c1", "read", { path: absolute }));
+    expect(shownAbsolute.content.startsWith(`<path>${toDisplayPath(absolute)}</path>`)).toBe(true);
+
+    const shownRelative = await executor.execute(call("c2", "read", { path: "abs.txt" }));
+    expect(shownRelative.content.startsWith("<path>abs.txt</path>")).toBe(true);
+  });
 });

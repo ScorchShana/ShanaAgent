@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks";
 import { globbyStream } from "globby";
 import { DEFAULT_GLOB_TIMEOUT_MS } from "../llm/settings-store.js";
 import { PathTargetChangedError, isPathInside, type ResolvedToolPath } from "../security/path-policy.js";
+import { fromDisplayPath } from "../workspace.js";
 import { formatSuccessPath } from "./write.js";
 import type { ToolContext, ToolOutcome } from "./registry.js";
 
@@ -198,6 +199,10 @@ export async function searchGlob(
       ignore: ["**/.git", "**/.git/**"],
     });
     const entries: { display: string; mtime: number }[] = [];
+    // win32 下 /d/... 也算绝对；path.isAbsolute 对无盘符 MSYS 形式不可靠，需同时看 fromDisplayPath。
+    const absoluteScope =
+      args.path !== undefined &&
+      (path.isAbsolute(args.path) || fromDisplayPath(args.path, context.platform) !== undefined);
     for await (const item of stream) {
       check();
       const absolute = path.resolve(scope.realPath, String(item));
@@ -210,10 +215,10 @@ export async function searchGlob(
           continue;
         const stat = await promiseFs.stat(actual);
         if (!stat.isFile()) continue;
-        const displayed =
-          args.path && path.isAbsolute(args.path)
-            ? path.resolve(scope.absolutePath, String(item))
-            : path.relative(context.workspaceRoot, path.resolve(scope.absolutePath, String(item)));
+        const resolved = path.resolve(scope.absolutePath, String(item));
+        const displayed = absoluteScope
+          ? context.pathPolicy.displayPath(resolved)
+          : path.relative(context.workspaceRoot, resolved);
         entries.push({ display: displayed.split(path.sep).join("/"), mtime: stat.mtimeMs });
       } catch (cause) {
         if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;

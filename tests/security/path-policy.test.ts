@@ -211,3 +211,36 @@ describe("skills 只读区（insideSkills）", () => {
     expect(resolved.insideSkills).toBe(false);
   });
 });
+
+describe("MSYS 风格绝对路径（win32）", () => {
+  it("接受 /c/... 并与原生盘符解析到同一目标", () => {
+    if (process.platform !== "win32") return;
+    const root = tempDir("shana-msys-");
+    const file = writeFileAt(root, "src/a.ts", "x");
+    const policy = createPathPolicy(root);
+    const shown = policy.displayPath(file);
+    expect(shown.startsWith("/")).toBe(true);
+
+    const viaMsys = policy.resolve(shown);
+    const viaNative = policy.resolve(file);
+    expect(viaMsys.realPath).toBe(viaNative.realPath);
+    expect(viaMsys.absolutePath).toBe(viaNative.absolutePath);
+    expect(viaMsys.requested).toBe(shown);
+    expect(viaMsys.insideWorkspace).toBe(true);
+    expect(policy.displayPath(viaMsys.realPath)).toBe(shown);
+  });
+
+  it("拒绝无盘符的 /tmp 与 /cygdrive", () => {
+    if (process.platform !== "win32") return;
+    const root = tempDir("shana-msys-");
+    const policy = createPathPolicy(root);
+    for (const candidate of ["/tmp/x", "/cygdrive/c/x"]) {
+      expect(() => policy.resolve(candidate)).toThrowError(PathPolicyError);
+      try {
+        policy.resolve(candidate);
+      } catch (error) {
+        expect((error as PathPolicyError).code).toBe("EINVAL");
+      }
+    }
+  });
+});

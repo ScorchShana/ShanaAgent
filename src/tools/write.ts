@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { PathTargetChangedError, type ResolvedToolPath } from "../security/path-policy.js";
+import { PathTargetChangedError, type PathPolicy, type ResolvedToolPath } from "../security/path-policy.js";
 import type { ToolOutcome } from "./registry.js";
 
 export const WRITE_MAX_CONTENT_CHARACTERS = 400_000;
@@ -16,6 +16,7 @@ export interface FileOperationContext {
   signal?: AbortSignal;
   onDiagnostic?: (event: { stage: string; code?: string; temporaryPath?: string }) => void;
   onCleanupWarning?: (temporaryPath: string) => void;
+  pathPolicy?: Pick<PathPolicy, "displayPath">;
 }
 
 export class Utf8DecodeError extends Error {
@@ -259,7 +260,7 @@ export async function writeFileContent(
   }
   return {
     status: "success",
-    content: `Successfully wrote ${formatSuccessPath(args.path)}.`,
+    content: `Successfully wrote ${formatSuccessPath(context.pathPolicy?.displayPath(args.path) ?? args.path)}.`,
     priorContent,
   };
 }

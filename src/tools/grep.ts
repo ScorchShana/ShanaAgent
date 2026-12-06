@@ -299,7 +299,7 @@ export async function searchFiles(
         const absolute = path.isAbsolute(file) ? file : path.resolve(context.workspaceRoot, file);
         const display = context.pathPolicy.isInside(absolute)
           ? path.relative(context.workspaceRoot, absolute)
-          : absolute;
+          : context.pathPolicy.displayPath(absolute);
         const rendered = `${escapedTokens(display.split(path.sep).join("/")).join("")}:${number as number}: ${renderBody(body, start as number)}`;
         if (limited || state.limited) return;
         if (state.matches.length >= (args.limit ?? GREP_DEFAULT_LIMIT)) state.limited = "count";

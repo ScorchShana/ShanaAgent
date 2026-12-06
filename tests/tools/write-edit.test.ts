@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPathPolicy } from "../../src/security/path-policy.js";
 import { editFileContent } from "../../src/tools/edit.js";
 import { writeFileContent } from "../../src/tools/write.js";
+import { toDisplayPath } from "../../src/workspace.js";
 import {
   call,
   cleanupTempDirs,
@@ -737,5 +738,26 @@ describe("edit commit boundaries and file faults", () => {
     );
     expect(deletion.status).toBe("success");
     expect(readFileAt(root, "a.txt")).toBe("");
+  });
+});
+
+describe("绝对路径回显", () => {
+  it("win32 下 /d/... 读写均接受并回显 POSIX 形式", async () => {
+    if (process.platform !== "win32") return;
+    const root = makeWorkspace();
+    const absolute = path.join(root, "abs.txt");
+    const executor = makeExecutor(root, { permissionGate: async () => ({ decision: "allow" }) });
+
+    const written = await executor.execute(
+      call("w1", "write", { path: toDisplayPath(absolute), content: "one\n" }),
+    );
+    expect(written.status).toBe("success");
+    expect(written.content).toBe(`Successfully wrote ${toDisplayPath(absolute)}.`);
+
+    const edited = await executor.execute(
+      call("e1", "edit", { path: toDisplayPath(absolute), old_string: "one", new_string: "two" }),
+    );
+    expect(edited.status).toBe("success");
+    expect(edited.content).toBe(`Successfully edited ${toDisplayPath(absolute)}.`);
   });
 });

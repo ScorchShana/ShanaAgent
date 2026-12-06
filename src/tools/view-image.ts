@@ -24,7 +24,10 @@ function sizeText(bytes: number): string {
 export async function viewImageFile(
   args: ViewImageArguments,
   target: ResolvedToolPath,
-  context?: Pick<ToolContext, "signal" | "assertPathTarget" | "onDiagnostic" | "viewImageMaxBytes">,
+  context?: Pick<
+    ToolContext,
+    "signal" | "assertPathTarget" | "onDiagnostic" | "viewImageMaxBytes" | "pathPolicy"
+  >,
 ): Promise<ToolOutcome> {
   if (context?.signal?.aborted) return error("Cancelled by user.", "cancelled");
   if (!(VIEW_IMAGE_EXTENSIONS as readonly string[]).includes(path.extname(args.path).toLowerCase())) {
@@ -64,7 +67,7 @@ export async function viewImageFile(
   return {
     status: "success",
     content: [
-      `<path>${displayPath(args.path)}</path>`,
+      `<path>${displayPath(context?.pathPolicy?.displayPath(args.path) ?? args.path)}</path>`,
       `(Image attached: ${header.mimeType}, ${header.width}x${header.height}, ${sizeText(bytes.length)}.)`,
     ].join("\n"),
     images: [

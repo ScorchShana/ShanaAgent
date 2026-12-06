@@ -3,6 +3,7 @@ import type { ConversationItem } from "../store.js";
 import { Text } from "../framework/index.js";
 import { highlightCode, languageForPath } from "../syntax-highlight.js";
 import { graphemes, cellWidth, sanitizeDisplayText } from "../store.js";
+import { toDisplayPath } from "../../workspace.js";
 import { wrapDisplay } from "./DiffView.js";
 const TOOL_SUMMARY_FIELDS: Record<string, readonly string[]> = {
   read: ["path", "offset", "limit"],
@@ -20,6 +21,8 @@ const formatArgumentValue = (value: unknown): string => {
   const text = sanitizeDisplayText(typeof value === "string" ? value : String(value));
   return /[\s"]/u.test(text) ? `"${text.replaceAll('"', '\\"')}"` : text;
 };
+// 仅绝对路径做展示形式转换：相对参数保持模型原样。
+const ABSOLUTE_ARGUMENT = /^(?:[A-Za-z]:[\\/]|[\\/])/;
 export function toolSummary(name: string, args: Record<string, unknown>): string {
   if (name === "bash") return "";
   const fields = TOOL_SUMMARY_FIELDS[name] ?? Object.keys(args);
@@ -29,6 +32,8 @@ export function toolSummary(name: string, args: Record<string, unknown>): string
     let value = args[field] ?? defaults[field];
     if (field === "path") value ??= ".";
     if (value === undefined) continue;
+    if (field === "path" && typeof value === "string" && ABSOLUTE_ARGUMENT.test(value))
+      value = toDisplayPath(value);
     parts.push(`${field}=${formatArgumentValue(value)}`);
   }
   return parts.join(" ");

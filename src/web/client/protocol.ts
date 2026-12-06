@@ -100,6 +100,7 @@ export interface ControllerSnapshot {
     onceOnly?: boolean;
     summary?: {
       paths: string[];
+      displayPaths?: string[];
       touchesOutsideWorkspace: boolean;
       operation?: string;
       command?: string;
