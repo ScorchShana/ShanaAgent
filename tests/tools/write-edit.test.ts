@@ -14,6 +14,7 @@ import {
   readFileAt,
   recordingGate,
   supportsDirectoryLinks,
+  supportsFileSymlinks,
   tempDir,
   writeFileAt,
 } from "./helpers.js";
@@ -24,6 +25,7 @@ afterEach(() => {
 });
 
 const DIR_LINKS = supportsDirectoryLinks();
+const FILE_LINKS = supportsFileSymlinks();
 
 describe("confirmed write/edit semantics", () => {
   it("preserves a file created while approval is pending", async () => {
@@ -759,5 +761,35 @@ describe("绝对路径回显", () => {
     );
     expect(edited.status).toBe("success");
     expect(edited.content).toBe(`Successfully edited ${toDisplayPath(absolute)}.`);
+  });
+});
+
+describe("断链拒绝写入/编辑", () => {
+  it("write 断链拒绝且不顺链创建目标", async () => {
+    if (!FILE_LINKS) return;
+    const root = makeWorkspace();
+    fs.symlinkSync(path.join(root, "gone.txt"), path.join(root, "dangling.txt"), "file");
+    const result = await writeFileContent(
+      { path: "dangling.txt", content: "x" },
+      createPathPolicy(root).resolve("dangling.txt"),
+    );
+    expect(result.status).toBe("error");
+    expect(result.content).toBe("Error: Broken symbolic link.");
+    expect(result.category).toBe("io");
+    expect(fs.existsSync(path.join(root, "gone.txt"))).toBe(false);
+  });
+
+  it("edit 断链拒绝且不顺链创建目标", async () => {
+    if (!FILE_LINKS) return;
+    const root = makeWorkspace();
+    fs.symlinkSync(path.join(root, "gone.txt"), path.join(root, "dangling.txt"), "file");
+    const result = await editFileContent(
+      { path: "dangling.txt", oldString: "a", newString: "b", replaceAll: false },
+      createPathPolicy(root).resolve("dangling.txt"),
+    );
+    expect(result.status).toBe("error");
+    expect(result.content).toBe("Error: Broken symbolic link.");
+    expect(result.category).toBe("io");
+    expect(fs.existsSync(path.join(root, "gone.txt"))).toBe(false);
   });
 });

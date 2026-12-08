@@ -12,6 +12,7 @@ import {
   makeWorkspace,
   recordingGate,
   supportsDirectoryLinks,
+  supportsFileSymlinks,
   tempDir,
   writeFileAt,
 } from "./helpers.js";
@@ -19,6 +20,7 @@ import {
 afterEach(cleanupTempDirs);
 
 const DIR_LINKS = supportsDirectoryLinks();
+const FILE_LINKS = supportsFileSymlinks();
 
 describe("V1 read — 行范围与错误分类", () => {
   it("默认按行读取并带行号前缀", async () => {
@@ -120,6 +122,19 @@ describe("V1 read — 行范围与错误分类", () => {
 
     expect(result.status).toBe("success");
     expect(result.content).toContain("linked-content");
+  });
+
+  it("断链拒绝读取", async () => {
+    if (!FILE_LINKS) return;
+    const root = makeWorkspace();
+    fs.symlinkSync(path.join(root, "gone.txt"), path.join(root, "dangling.txt"), "file");
+    const result = await readFileRange(
+      { path: "dangling.txt", offset: 1, limit: 10 },
+      createPathPolicy(root).resolve("dangling.txt"),
+    );
+    expect(result.status).toBe("error");
+    expect(result.content).toBe("Error: Broken symbolic link.");
+    expect(result.category).toBe("io");
   });
 
   it("外部文件无审批器时拒绝读取", async () => {

@@ -14,6 +14,7 @@ import {
   makeWorkspace,
   recordingGate,
   supportsDirectoryLinks,
+  supportsFileSymlinks,
   tempDir,
   writeFileAt,
 } from "./helpers.js";
@@ -29,6 +30,7 @@ afterEach(() => {
 });
 
 const DIR_LINKS = supportsDirectoryLinks();
+const FILE_LINKS = supportsFileSymlinks();
 
 function setupWorkspace(): string {
   const root = makeWorkspace();
@@ -91,6 +93,21 @@ describe("V2 grep — 内容搜索与符号链接", () => {
     expect(result.status).toBe("success");
     expect(result.content).toContain("src/a.ts");
     expect(result.content).not.toContain("secret");
+  });
+
+  it("断链拒绝搜索", async () => {
+    if (!FILE_LINKS) return;
+    const root = setupWorkspace();
+    fs.symlinkSync(path.join(root, "gone.txt"), path.join(root, "dangling.txt"), "file");
+    const pathPolicy = createPathPolicy(root);
+    const result = await searchFiles({ pattern: "x" }, pathPolicy.resolve("dangling.txt"), {
+      workspaceRoot: root,
+      pathPolicy,
+      platform: process.platform,
+    });
+    expect(result.status).toBe("error");
+    expect(result.content).toBe("Error: Broken symbolic link.");
+    expect(result.category).toBe("io");
   });
 
   it("显式搜索外部链接路径按外部审批，批准后搜索真实目标", async () => {
