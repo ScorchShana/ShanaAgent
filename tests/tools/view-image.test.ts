@@ -186,8 +186,14 @@ describe("view_image IO 错误与取消", () => {
     expect(directory.content).toBe("Error: Path is a directory.");
     if (FILE_LINKS) {
       fs.symlinkSync(path.join(root, "gone.png"), path.join(root, "dangling.png"), "file");
-      const dangling = await executor.execute(call("c3", "view_image", { path: "dangling.png" }));
+      // 断链被 resolve 标为区外，standaloneGate 会先拒；工具层 IO 契约直接断言（同尺寸用例风格）。
+      const dangling = await viewImageFile(
+        { path: "dangling.png" },
+        createPathPolicy(root).resolve("dangling.png"),
+      );
+      expect(dangling.status).toBe("error");
       expect(dangling.content).toBe("Error: Broken symbolic link.");
+      expect(dangling.category).toBe("io");
     }
   });
 
