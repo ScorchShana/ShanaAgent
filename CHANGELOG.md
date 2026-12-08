@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- **新增**：Bash 自动放行扩展至只读系统/资源查询（`df`/`free`/`lsblk`/`lscpu`/`ps`/`pgrep`/`ss`/`netstat`/`du`/`getconf`/`which`/`command -v` 等，仅查询选项，带路径操作数须解析到区内；进程/端口输出放行即进入模型上下文）、校验和与文件信息（`sha384sum`/`sha512sum`/`b2sum`/`hexdump`/`strings`/`namei`）、归档列举（`tar -tf`/`unzip -l`/`gzip -l`，归档须区内）与受限 `find`/`fd`/`tree`（仅导航/测试/打印谓词，任何执行、写入或删除动作询问，符号链接跟随要求根下无链接并执行前复扫）。`auto` 下新增区内 `mv`（file→file、file→dir、dir→不存在或同区改名；两个已存在目录的合并询问），与 `cp` 共用真实路径校验与执行前复验。
+
+- **新增**：只读 Git 查询批次经闭集白名单自动放行：`status`/`log`/`diff`/`show`/`blame`/`branch`（仅列出）/`tag -l`/`remote -v`/`ls-tree`/`describe`/`for-each-ref`/`rev-list`/`merge-base`/`name-rev`/`show-ref`/`cat-file`/`count-objects`/`reflog show`/`stash list` 等；危险旗标（`--output`/`-O`/`--textconv`/`--ext-diff`/`--filters`/`--no-index`）与写子命令仍询问。配置黑名单新增执行向量项（textconv/外部 diff、pager、alias、filter），仅核对仓库本地配置；全局/系统配置（如 git-lfs）属可信环境不核对。
+
+- **新增**：受限递归 `grep`。支持 `-r`/`-R`（可与 `-n`/`-F`/`-i` 组合）、`--recursive`/`--dereference-recursive` 及 `--include`/`--exclude`/`--exclude-dir`；模式必须显式给出，搜索根为显式操作数或递归模式下默认的当前目录，全部须解析到区内普通文件或目录。`grep -r` 不跟随遍历中发现的符号链接，可直接放行；`grep -R` 会跟随链接，要求每个搜索根下没有符号链接（根自身可指向区内目录）。根下特殊文件无论哪种模式都询问。分析时扫描根下条目，执行前复扫，新增符号链接、特殊文件或不可读目录转人工审批。`-e`/`-f`/`--exclude-from`/`--directories=recurse` 等其他选项仍询问。
+
 - **新增**：首版形式表列出的无写入形式只读 Bash 命令支持单层通配符（如 `cat *.md`、`grep TODO docs/*.md`、`head -20 *.txt`）。仅展开未加引号的 `*`/`?`；分析阶段按 bash 默认隐藏项规则、大小写不敏感并按任意长度匹配 `?` 的超集展开，读取文件的命令逐项核对区内真实目标，匹配名不得以 `-` 开头，单个模式匹配数上限 256；执行前复验匹配集合，读取文件的命令同时复验每个目标。绝对路径、递归/多层、`..` 路径段、反斜杠、区外前缀、变量/花括号/波浪号/方括号展开及含写入形式命令（如 `xxd`/`uniq`/`sed`/`cp`）中的通配符仍询问。`head`/`tail` 同时接受合并 `-n5`/`-c5` 与 legacy `-5` 计数。
 
 - **新增**：Windows 上 Bash 分析器接受工作区内绝对路径的两种无歧义形式——原生盘符 `D:/…` 与 Git Bash 的 MSYS 盘符 `/d/…`。分析阶段归一化为原生绝对路径，沿用同一套真实路径、`.git`、硬链接与执行前复验规则；启动前用 Git Bash 的 `cygpath -am` 复核 MSYS 前缀的挂载映射，不一致仍询问。盘符相对 `D:x`、UNC、反斜杠形式、盘符后冒号（NTFS ADS）、保留设备名与绝对通配符保持人工；Linux/WSL 的绝对路径行为不变。
