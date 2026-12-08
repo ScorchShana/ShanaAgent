@@ -95,13 +95,6 @@ Git 查询核对真实工作树、工作树专属 Git 目录和公共元数据�
 
 ## 实现状态
 
-本文档为 bash-policy 重构后的目标契约，按「文档先行」推进，以下放行项尚未落地代码，仍会询问，后续切片实现：
+本文档为 bash-policy 的目标契约，所列放行项均已落地代码，并由 `tests/security/bash-policy.test.ts` 与 `tests/security/bash-git-policy.test.ts` 验证；文档与代码一致，行为细节以代码实现为准。
 
-- 区内移动/重命名 `mv`（含覆盖）。
-- 只读系统/资源查询：`date`、`uname`、`uptime`、`id`、`hostname`、`nproc`、`arch`、`locale`、`cal`、`df`、`free`、`lsblk`、`lscpu`、`ps`、`pgrep`、`pidof`、`pstree`、`ss`、`netstat`、`which`、`command -v`、`getconf`、`du`。
-- 文件信息/编码扩展：`sha384sum`、`sha512sum`、`b2sum`、`hexdump`、`strings`、`namei`。
-- 归档内容查看：`tar -tf`、`unzip -l`、`gzip -l`。
-- 受限 `find`/`fd`/`tree` 只读搜索或列举。
-- 只读 Git 查询扩展：`git status`、`git log`、`git show`、`git diff`（含 `--cached`）、`git blame`、`git shortlog`、`git branch`（列出）、`git tag -l`、`git remote -v`、`git ls-tree`、`git describe`、`git for-each-ref`、`git rev-list`、`git merge-base`、`git name-rev`、`git show-ref`、`git cat-file -p`/`-t`/`-s`/`-e`、`git count-objects`、`git reflog show`、`git stash list`、`git ls-files --others`/`--modified`/`-z`。
-
-已实现并生效：既有只读命令集（含 `md5sum`/`sha1sum`/`sha256sum`/`cksum`/`od`/`xxd`/`base64`/`file`/`stat`/`realpath`/`readlink` 等）、区内 `cp`（含覆盖）、`sed -i`、`tee`/`truncate`/`touch`/`mkdir`/重定向写入、`git rev-parse --show-toplevel` 与 `git ls-files --cached`。
+只读 Git 查询批次经闭集白名单分类器放行，校验阶段核对工作区容器、git 二进制出处、索引完整性与配置黑名单（命中即整次询问）。黑名单中的执行向量项（`diff.*.textconv`/`external`、`pager.*`/`core.pager`、`alias.*`、`filter.*`）仅核对仓库本地配置：全局/系统配置（如 git-lfs 的 `filter.*`、Git 默认的 `diff.astextplain.textconv`）属用户可信环境，一并核对会让装有 git-lfs 的机器上所有 git 查询都被拒。

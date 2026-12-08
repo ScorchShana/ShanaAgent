@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { classifyGitQuery } from "./bash-command-specs.js";
 import { PathTargetChangedError, type PathPolicy } from "./path-policy.js";
 import type { ApprovalMode } from "./permissions.js";
 
@@ -90,9 +91,10 @@ export async function analyzeGitQuery(
   mode: ApprovalMode,
   executable?: string,
 ): Promise<GitVerdict> {
-  const indexQuery = args.length === 2 && args[0] === "ls-files" && args[1] === "--cached";
-  const rootQuery = args.length === 2 && args[0] === "rev-parse" && args[1] === "--show-toplevel";
-  if (!indexQuery && !rootQuery) return { decision: "ask" };
+  // 只读查询分类（闭集白名单子命令 + 危险旗标拒绝）；非只读形式直接询问。
+  const classified = classifyGitQuery(args);
+  if (!classified) return { decision: "ask" };
+  const needsIndex = classified.index;
 
   async function snapshot(effects?: { readPaths: string[]; writePaths: string[] }) {
     if (!knownEnvironment() || process.platform !== policy.platform) throw new PathTargetChangedError();
@@ -158,7 +160,21 @@ export async function analyzeGitQuery(
         )
     )
       throw new PathTargetChangedError();
-    if (!indexQuery) return JSON.stringify(checked);
+    // 仓库本地配置（不可信，来自克隆）额外阻断配置驱动的执行向量：textconv/external diff、pager、alias、
+    // filter（clean/smudge/process）。仅查本地作用域：全局/系统配置（git-lfs 的 filter.*、默认 textconv、
+    // 用户 alias/pager）属可信环境，若一并核对会让装有 git-lfs 的机器上所有 git 查询都被拒。
+    const local = await run(git, ["config", "--local", "--null", "--list", "--name-only"], options);
+    if (
+      local.stdout
+        .split("\0")
+        .some((k) =>
+          /^(?:diff\.external$|diff\..*\.(?:textconv|cachetextconv)$|core\.pager$|pager\.|alias\.|filter\.)/i.test(
+            k,
+          ),
+        )
+    )
+      throw new PathTargetChangedError();
+    if (!needsIndex) return JSON.stringify(checked);
     const target = await check(index, "index");
     if (target.exists) {
       if (format !== "sha1" && format !== "sha256") throw new PathTargetChangedError();

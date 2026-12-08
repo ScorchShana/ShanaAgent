@@ -409,16 +409,17 @@ describe("auto 模式 bash analyzer", () => {
 });
 
 describe("Bash 精确命令授权", () => {
+  // 夹具命令须无条件落人工：git 写操作在分类阶段即被拒，不依赖只读 git 查询的自动放行或 git 环境。
   it("never applies a bash grant to an unknown shell tool", async () => {
     const approver = vi.fn(async () => "session" as const);
     const manager = new ApprovalManager({ approver });
-    await manager.requestPermission(shellSubject("git status"), { mode: "auto" });
-    await manager.requestPermission({ ...shellSubject("git status"), toolName: "unknown" }, { mode: "auto" });
+    await manager.requestPermission(shellSubject("git push"), { mode: "auto" });
+    await manager.requestPermission({ ...shellSubject("git push"), toolName: "unknown" }, { mode: "auto" });
     expect(approver).toHaveBeenCalledTimes(2);
   });
 
   it("授权只记录完整命令串，任何差异都重新询问", async () => {
-    const command = "git status";
+    const command = "git push";
     const mock = mockApprover(["session", "deny", "deny", "deny", "deny"]);
     const manager = new ApprovalManager({ approver: mock.approver });
 
@@ -428,7 +429,7 @@ describe("Bash 精确命令授权", () => {
     });
     expect(manager.grants.shellCommands).toEqual(new Set([command]));
 
-    for (const variant of ["git  status", "git status ", "Git status", "git status --short"]) {
+    for (const variant of ["git  push", "git push ", "Git push", "git push origin main"]) {
       expect(await manager.requestPermission(shellSubject(variant), { mode: "auto" })).toEqual({
         decision: "deny",
         reason: "denied_by_user",
@@ -439,7 +440,7 @@ describe("Bash 精确命令授权", () => {
   });
 
   it("新 Session 实例不继承授权（含 /resume 派生的新 Session）", async () => {
-    const command = "git status";
+    const command = "git push";
     const first = new ApprovalManager({ approver: mockApprover(["session"]).approver });
     await first.requestPermission(shellSubject(command), { mode: "auto" });
     expect(first.grants.shellCommands.has(command)).toBe(true);

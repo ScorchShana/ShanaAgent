@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { analyzeBash } from "../../src/security/bash-policy.js";
 import { createPathPolicy } from "../../src/security/path-policy.js";
+import { detectShell } from "../../src/tools/shell.js";
 
 let root: string;
 beforeEach(async () => {
@@ -20,6 +21,17 @@ afterEach(async () => {
 function analyze(command: string, mode: "confirm" | "auto" = "auto") {
   return analyzeBash(command, { mode, pathPolicy: createPathPolicy(root) });
 }
+// 与分析器同源的出处探测：用 detectShell 选中的 bash 跑 `command -v`，按白名单目录核对。
+// 缺少该二进制或出处越界的平台上跳过 allow 断言；reject 断言与出处无关，照常运行。
+const probeShell = detectShell(process.platform).executable;
+function binOk(name: string): boolean {
+  try {
+    const resolved = execFileSync(probeShell, ["-c", `command -v ${name}`], { encoding: "utf8" }).trim();
+    return new RegExp(`^/(?:bin|usr/bin|mingw64/bin|ucrt64/bin)/${name}(?:\\.exe)?$`).test(resolved);
+  } catch {
+    return false;
+  }
+}
 describe("Bash 命令效果", () => {
   it.each([
     "pwd",
@@ -30,10 +42,20 @@ describe("Bash 命令效果", () => {
     "ls docs",
     "grep -nF -- TODO a.txt",
     "grep -i optim",
+    "grep -r TODO docs",
+    "grep -rn TODO .",
+    "grep -R -n TODO docs",
+    "grep -R --include=*.md TODO docs",
+    "grep -r --exclude-dir docs TODO .",
+    "grep -r TODO",
     "ls -la | grep -i optim",
     "diff -u a.txt b.txt",
     "cmp a.txt b.txt",
     "sha256sum -- a.txt",
+    "sha384sum a.txt",
+    "sha512sum a.txt",
+    "b2sum a.txt",
+    "b2sum -",
     "test -f absent",
     "cut -d , -f 1 a.txt",
     "tr -d '\\r' < a.txt",
@@ -76,7 +98,6 @@ describe("Bash 命令效果", () => {
     'cat "$HOME/a.txt"',
     "cat '",
     "rm a.txt",
-    "mv a.txt b.txt",
     "cp -R docs out",
     "ls -R docs",
     "ln -s a.txt new",
@@ -91,6 +112,13 @@ describe("Bash 命令效果", () => {
     "cat a.txt | unknown",
     "grep -i",
     "grep -e pat a.txt",
+    "grep -r -e TODO docs",
+    "grep -r TODO docs --include",
+    "grep -r --exclude-from=patterns TODO docs",
+    "grep -r --directories=recurse TODO docs",
+    "grep -r -L TODO docs",
+    "grep -r TODO ../",
+    "grep -R TODO /",
     "cd docs; wc -l guide.md",
     "cd docs && cat a.txt; wc -l b.txt",
     "ls; cd docs",
@@ -261,7 +289,6 @@ describe("auto/confirm 不自动放行删除与 Git 变更", () => {
     "rm -rf docs",
     "rmdir docs",
     "unlink a.txt",
-    "mv a.txt b.txt",
     "git rm a.txt",
     "git clean -fdx",
     "git checkout -- a.txt",
@@ -273,6 +300,205 @@ describe("auto/confirm 不自动放行删除与 Git 变更", () => {
   ])("%s", async (command) => {
     expect((await analyze(command)).decision).toBe("ask");
     expect((await analyze(command, "confirm")).decision).toBe("ask");
+  });
+});
+
+describe("mv 移动/重命名", () => {
+  it.each([
+    "mv a.txt b.txt",
+    "mv a.txt docs/",
+    "mv -- a.txt new",
+    "mv docs renamed",
+  ])("区内 %s", async (command) => {
+    expect((await analyze(command)).decision).toBe("allow");
+    expect((await analyze(command, "confirm")).decision).toBe("ask");
+  });
+  it.each([
+    "mv -R a.txt b.txt",
+    "mv -f a.txt b.txt",
+    "mv -t docs a.txt",
+    "mv a.txt a.txt",
+    "mv a.txt ../out",
+    "mv a.txt /etc/passwd",
+  ])("拒绝 %s", async (command) => {
+    expect((await analyze(command)).decision).toBe("ask");
+  });
+  it("源与目标均为已存在目录（合并）询问", async () => {
+    await fs.mkdir(path.join(root, "dir2"));
+    expect((await analyze("mv docs dir2")).decision).toBe("ask");
+  });
+  it("拒绝 .git 落点", async () => {
+    await fs.mkdir(path.join(root, ".git"));
+    expect((await analyze("mv a.txt .git/x")).decision).toBe("ask");
+  });
+});
+
+describe("只读系统/资源查询", () => {
+  const allowed: [string, string][] = [
+    ["date", "date"],
+    ["uname", "uname -a"],
+    ["id", "id"],
+    ["hostname", "hostname"],
+    ["nproc", "nproc"],
+    ["arch", "arch"],
+    ["locale", "locale"],
+    ["ps", "ps -ef"],
+    ["which", "which rg"],
+    ["df", "df -h"],
+    ["du", "du -sh docs"],
+    ["getconf", "getconf PATH_MAX ."],
+    ["uptime", "uptime"],
+    ["cal", "cal"],
+    ["free", "free -h"],
+    ["lsblk", "lsblk"],
+    ["lscpu", "lscpu"],
+    ["pgrep", "pgrep -l node"],
+    ["pidof", "pidof node"],
+    ["pstree", "pstree"],
+    ["ss", "ss -ltn"],
+    ["netstat", "netstat -ltn"],
+  ];
+  for (const [bin, command] of allowed) {
+    it.skipIf(!binOk(bin))(`放行 ${command}`, async () => {
+      expect((await analyze(command)).decision).toBe("allow");
+      expect((await analyze(command, "confirm")).decision).toBe("allow");
+    });
+  }
+  it("放行 command -v 查询", async () => {
+    expect((await analyze("command -v git")).decision).toBe("allow");
+  });
+  it.each([
+    "date -s 2020-01-01",
+    "hostname evil.example.com",
+    "free -s 5",
+    "du -L docs",
+    "du -H docs",
+    "du --dereference docs",
+    "du ../outside",
+    "df /etc",
+    "getconf PATH_MAX /etc",
+    "ps -o pid",
+    "which",
+    "pgrep -l node extra",
+    "command",
+    "command -v",
+    "command ls -l",
+  ])("拒绝 %s", async (command) => {
+    expect((await analyze(command)).decision).toBe("ask");
+  });
+});
+
+describe("文件信息/编码与归档列举", () => {
+  // hexdump/strings/namei 在 Windows 缺失或出处越界：allow 断言按出处跳过，reject 断言与出处无关照常运行。
+  const infoAllowed: [string, string][] = [
+    ["hexdump", "hexdump -C a.txt"],
+    ["strings", "strings a.txt"],
+    ["namei", "namei docs/guide.md"],
+  ];
+  for (const [bin, command] of infoAllowed) {
+    it.skipIf(!binOk(bin))(`放行 ${command}`, async () => {
+      expect((await analyze(command)).decision).toBe("allow");
+      expect((await analyze(command, "confirm")).decision).toBe("allow");
+    });
+  }
+  it.each([
+    "hexdump -e x a.txt",
+    "hexdump -f fmt.txt a.txt",
+    "strings -t z a.txt",
+    "namei",
+    "namei /etc/passwd",
+    "file -m magic.mgc a.txt",
+    "stat -L a.txt",
+    "readlink -f a.txt",
+  ])("拒绝 %s", async (command) => {
+    expect((await analyze(command)).decision).toBe("ask");
+  });
+
+  describe("归档列举（仅 -t/-l 模式，归档须区内）", () => {
+    beforeEach(async () => {
+      for (const name of ["a.tar", "a.tgz", "a.zip", "a.gz"]) await fs.writeFile(path.join(root, name), "x");
+    });
+    const archives: [string, string][] = [
+      ["tar", "tar -tf a.tar"],
+      ["tar", "tar -tzf a.tgz"],
+      ["unzip", "unzip -l a.zip"],
+      ["gzip", "gzip -l a.gz"],
+    ];
+    for (const [bin, command] of archives) {
+      it.skipIf(!binOk(bin))(`放行 ${command}`, async () => {
+        expect((await analyze(command)).decision).toBe("allow");
+        expect((await analyze(command, "confirm")).decision).toBe("allow");
+      });
+    }
+    it.each([
+      "tar -xf a.tar",
+      "tar -cf out.tar a.txt",
+      "tar -tzf a.tgz extra",
+      "tar -zf a.tgz",
+      "unzip a.zip",
+      "unzip -l a.zip member",
+      "gzip -d a.gz",
+      "gzip a.txt",
+      "tar -tf ../outside.tar",
+      "tar -tf /etc/x.tar",
+    ])("拒绝 %s", async (command) => {
+      expect((await analyze(command)).decision).toBe("ask");
+    });
+  });
+});
+
+describe("受限 find/fd/tree 搜索", () => {
+  // find 在 Windows 出处合规可跑 allow 断言；fd（出处越界）/tree（缺失）按出处跳过；reject 断言与出处无关。
+  const allowed: [string, string][] = [
+    ["find", "find docs -type f -name '*.md'"],
+    ["find", "find . -maxdepth 2 -name guide.md"],
+    ["find", "find docs -type f -print"],
+    ["fd", "fd -e md TODO docs"],
+    ["tree", "tree -L 2 docs"],
+    ["tree", "tree -L 2 -a docs"],
+  ];
+  for (const [bin, command] of allowed) {
+    it.skipIf(!binOk(bin))(`放行 ${command}`, async () => {
+      expect((await analyze(command)).decision).toBe("allow");
+      expect((await analyze(command, "confirm")).decision).toBe("allow");
+    });
+  }
+  it.each([
+    "find docs -delete",
+    "find docs -exec rm",
+    "find docs -execdir ls",
+    "find docs -ok rm",
+    "find docs -okdir rm",
+    "find docs -fprint out.txt",
+    "find docs -fprintf out.txt %p",
+    "find docs -fls out.txt",
+    "find /etc -name passwd",
+    "find ../outside -name x",
+    "fd --exec rm",
+    "fd --exec-batch rm",
+    "fd -x rm",
+    "fd -X rm",
+    "fd --delete",
+    "fd TODO /etc",
+    "tree -o out.html docs",
+    "tree -H base docs",
+    "tree /etc",
+  ])("拒绝 %s", async (command) => {
+    expect((await analyze(command)).decision).toBe("ask");
+  });
+  it("跟随形式遇符号链接询问，默认形式放行", async () => {
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-find-follow-"));
+    try {
+      await fs.writeFile(path.join(external, "secret.txt"), "x");
+      await fs.symlink(external, path.join(root, "linked"), process.platform === "win32" ? "junction" : "dir");
+      if (binOk("find")) {
+        expect((await analyze("find . -name secret.txt")).decision).toBe("allow");
+        expect((await analyze("find -L . -name secret.txt")).decision).toBe("ask");
+        expect((await analyze("find -H . -name secret.txt")).decision).toBe("ask");
+      }
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
   });
 });
 
@@ -360,6 +586,83 @@ describe("rg 边界", () => {
     expect((await analyze("rg TODO a.txt")).decision).toBe("ask");
     vi.stubEnv("MAGIC", path.join(root, "magic"));
     expect((await analyze("file a.txt")).decision).toBe("ask");
+  });
+});
+
+describe("递归 grep", () => {
+  it("原始递归 grep 命令放行", async () => {
+    await fs.mkdir(path.join(root, "src"));
+    await fs.mkdir(path.join(root, "test"));
+    await fs.writeFile(path.join(root, "src", "pool.cpp"), "int x;");
+    expect(
+      (
+        await analyze(
+          'grep -R "disk_access_count\\|GetAccessCount\\|Flush()" -n src test --include=*.cpp --include=*.h | head -80',
+        )
+      ).decision,
+    ).toBe("allow");
+  });
+
+  it("无符号链接时 -r/-R 均放行", async () => {
+    expect((await analyze("grep -r needle docs")).decision).toBe("allow");
+    expect((await analyze("grep -R -n needle docs")).decision).toBe("allow");
+    expect((await analyze("grep -R needle")).decision).toBe("allow");
+  });
+
+  it("-r 跳过符号链接，-R 遇到符号链接询问", async () => {
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-grep-recursive-"));
+    try {
+      await fs.writeFile(path.join(external, "secret.txt"), "needle");
+      await fs.symlink(
+        external,
+        path.join(root, "linked"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      expect((await analyze("grep -r needle .")).decision).toBe("allow");
+      expect((await analyze("grep -R needle .")).decision).toBe("ask");
+      expect((await analyze("grep -r needle linked")).decision).toBe("ask");
+      expect((await analyze("grep -R needle linked")).decision).toBe("ask");
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("revalidate 期间 -R 根下新增符号链接报路径错误", async () => {
+    const result = await analyze("grep -R needle .");
+    expect(result.decision).toBe("allow");
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-grep-recursive-race-"));
+    try {
+      await fs.symlink(
+        external,
+        path.join(root, "linked"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      if (result.decision === "allow") await expect(result.revalidate()).rejects.toThrow("Path target changed");
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it("revalidate 期间 -r 根下新增符号链接仍放行", async () => {
+    const result = await analyze("grep -r needle .");
+    expect(result.decision).toBe("allow");
+    const external = await fs.mkdtemp(path.join(os.tmpdir(), "shana-grep-recursive-safe-"));
+    try {
+      await fs.symlink(
+        external,
+        path.join(root, "linked"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      if (result.decision === "allow") await expect(result.revalidate()).resolves.toBeUndefined();
+    } finally {
+      await fs.rm(external, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("根下特殊文件询问", async () => {
+    execFileSync("mkfifo", [path.join(root, "pipe")]);
+    expect((await analyze("grep -r needle .")).decision).toBe("ask");
+    expect((await analyze("grep -R needle .")).decision).toBe("ask");
   });
 });
 
@@ -617,6 +920,8 @@ it.skipIf(process.platform === "win32")("accepts a verified absolute Bash for pr
 });
 
 it("resolves Git through the actual Bash command path", async () => {
+  // git 只读放行要求受控环境：清空 harness/CI 注入的非白名单 GIT_*（如 GIT_EDITOR），否则 knownEnvironment 拒绝 → ask。
+  for (const key of Object.keys(process.env)) if (/^GIT_/i.test(key)) vi.stubEnv(key, undefined);
   execFileSync("git", ["init", "-q"], { cwd: root });
   for (const command of ["git rev-parse --show-toplevel", "git ls-files --cached"]) {
     const result = await analyze(command);
