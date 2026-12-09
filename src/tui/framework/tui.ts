@@ -26,6 +26,7 @@ import {
   normalizeTerminalOutput,
   sliceByColumn,
   sliceWithWidth,
+  stripSoftWrapMarkers,
   visibleWidth,
 } from "./utils.ts";
 
@@ -1552,8 +1553,10 @@ export abstract class TuiBase extends Container implements TUI {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
       if (!isImageLine(line)) {
-        // Cursor markers are internal render metadata and must never reach terminal output.
-        lines[i] = normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + reset;
+        // Cursor and soft-wrap markers are internal render metadata and must never reach terminal output.
+        lines[i] = normalizeTerminalOutput(
+          stripSoftWrapMarkers(line).replaceAll(CURSOR_MARKER, ""),
+        ) + reset;
       }
     }
     return lines;

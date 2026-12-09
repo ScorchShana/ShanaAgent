@@ -55,6 +55,7 @@ import {
   getOsc8LinkAtColumn,
   getWordSegmenter,
   sliceByColumn,
+  softWrapKind,
   stripTerminalSequences,
   truncateToWidth,
   visibleWidth,
@@ -1502,16 +1503,26 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
       sourceLines = box.scrollContentLines;
     }
     const lines: string[] = [];
+    const kinds: ("space" | "none" | null)[] = [];
     for (let row = selection.start.row; row <= selection.end.row; row++) {
       const line = sourceLines[row] ?? "";
       const columns = this.getSelectionColumns(line, row, selection);
+      // 行尾标记在切片边界之外（sliceWithWidth 在 currentCol >= endCol 时退出），只能从原始行判定。
+      // 只有选区延续到下一行的行才需要参与拼接。
+      kinds.push(row < selection.end.row ? softWrapKind(line) : null);
       lines.push(
         stripTerminalSequences(
           sliceByColumn(line, columns.start, Math.max(0, columns.end - columns.start), true),
         ).trimEnd(),
       );
     }
-    const text = lines.join("\n");
+    let text = lines[0] ?? "";
+    for (let index = 1; index < lines.length; index++) {
+      const kind = kinds[index - 1];
+      if (kind === "space") text += " " + lines[index]!.trimStart();
+      else if (kind === "none") text += lines[index]!.trimStart();
+      else text += "\n" + lines[index]!;
+    }
     return text.length === 0 ? undefined : text;
   }
 

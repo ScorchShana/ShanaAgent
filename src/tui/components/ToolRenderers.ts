@@ -47,7 +47,7 @@ interface DisplayLine {
 }
 const wrapDisplayLines = (text: string, width?: number): DisplayLine[] =>
   text.split("\n").flatMap((line) => {
-    const parts = wrapDisplay(line, width);
+    const parts = wrapDisplay(line, width, true);
     return parts.map((part, index) => ({ text: part, soft: index < parts.length - 1 }));
   });
 const READ_RESULT_LINE = /^(\d+): ?(.*)$/u;
@@ -92,7 +92,7 @@ export function readResultDisplayLines(
       output.push(...wrapDisplayLines(prefix + body, width));
       continue;
     }
-    const parts = width === undefined ? [body] : wrapDisplay(body, Math.max(1, width - indent));
+    const parts = width === undefined ? [body] : wrapDisplay(body, Math.max(1, width - indent), true);
     parts.forEach((part, index) =>
       output.push({
         text: index === 0 ? (highlighted ? theme.muted(prefix) : prefix) + part : " ".repeat(indent) + part,
@@ -118,7 +118,7 @@ export function grepResultDisplayLines(content: string, width?: number): Display
       continue;
     }
     const body = match[3] ?? "";
-    const parts = width === undefined ? [body] : wrapDisplay(body, Math.max(1, width - indent));
+    const parts = width === undefined ? [body] : wrapDisplay(body, Math.max(1, width - indent), true);
     parts.forEach((part, index) =>
       output.push({
         text: index === 0 ? prefix + part : " ".repeat(indent) + part,
@@ -139,7 +139,7 @@ export function globResultDisplayLines(content: string, width?: number): Display
       output.push(...wrapDisplayLines(line, width));
       continue;
     }
-    const parts = wrapDisplay(line, Math.max(1, width - GLOB_CONTINUATION_INDENT));
+    const parts = wrapDisplay(line, Math.max(1, width - GLOB_CONTINUATION_INDENT), true);
     parts.forEach((part, partIndex) =>
       output.push({
         text: partIndex === 0 ? part : " ".repeat(GLOB_CONTINUATION_INDENT) + part,
@@ -203,7 +203,9 @@ const renderers: Record<string, ResultRenderer> = {
   view_image: (content, width) => plainResult(content, width),
 };
 const plainResult: ResultRenderer = (content, width) =>
-  new Text(sanitizeDisplayText(content), 0, 0).render(width).map((text) => ({ text, soft: false }));
+  new Text(sanitizeDisplayText(content), 0, 0, undefined, { softWrapMarkers: true })
+    .render(width)
+    .map((text) => ({ text, soft: false }));
 export function resultRenderer(name: string): ResultRenderer {
   return renderers[name] ?? plainResult;
 }

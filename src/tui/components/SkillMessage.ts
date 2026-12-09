@@ -19,7 +19,7 @@ export class SkillMessage implements Component {
     md: MarkdownTheme,
   ) {
     this.item = item;
-    this.content = new Markdown("", 0, 0, md);
+    this.content = new Markdown("", 0, 0, md, undefined, { softWrapMarkers: true });
     this.update(item);
   }
   private header(): string {

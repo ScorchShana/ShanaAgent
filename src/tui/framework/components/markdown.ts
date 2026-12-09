@@ -336,6 +336,8 @@ export interface MarkdownOptions {
   transform?: (markdown: string, availableWidth: number) => string;
   /** Render supported LaTeX math expressions as Unicode text (default: true). */
   renderLatex?: boolean;
+  /** Append zero-width soft-wrap markers so copies rejoin visual rows (default: false; table cells excluded). */
+  softWrapMarkers?: boolean;
 }
 
 interface InlineStyleContext {
@@ -493,7 +495,7 @@ export class Markdown implements Component {
         for (let offset = 0; offset < logical.length;) {
           let end = Math.min(logical.length, offset + 1024);
           if (end < logical.length && /[\uDC00-\uDFFF]/.test(logical.charAt(end))) end--;
-          const chunk = wrapTextWithAnsi(carry + logical.slice(offset, end), contentWidth);
+          const chunk = this.wrapLine(carry + logical.slice(offset, end), contentWidth);
           carry = chunk.pop() ?? "";
           wrapped.push(...chunk);
           offset = end;
@@ -774,7 +776,7 @@ export class Markdown implements Component {
         lines.push(line);
         continue;
       }
-      for (const wrappedLine of wrapTextWithAnsi(line, contentWidth)) {
+      for (const wrappedLine of this.wrapLine(line, contentWidth)) {
         const lineWithMargins = leftMargin + wrappedLine + rightMargin;
         if (bgFn) {
           lines.push(applyBackgroundToLine(lineWithMargins, width, bgFn));
@@ -1048,7 +1050,7 @@ export class Markdown implements Component {
 
         for (const quoteLine of renderedQuoteLines) {
           const styledLine = applyQuoteStyle(quoteLine);
-          const wrappedLines = wrapTextWithAnsi(styledLine, quoteContentWidth);
+          const wrappedLines = this.wrapLine(styledLine, quoteContentWidth);
           for (const wrappedLine of wrappedLines) {
             lines.push(this.theme.quoteBorder("│ ") + wrappedLine);
           }
@@ -1259,7 +1261,7 @@ export class Markdown implements Component {
 
         const itemLines = this.renderToken(itemToken, itemWidth, undefined, styleContext);
         for (const line of itemLines) {
-          for (const wrappedLine of wrapTextWithAnsi(line, itemWidth)) {
+          for (const wrappedLine of this.wrapLine(line, itemWidth)) {
             const linePrefix = renderedAnyLine ? continuationPrefix : firstPrefix;
             lines.push(linePrefix + wrappedLine);
             renderedAnyLine = true;
@@ -1292,6 +1294,12 @@ export class Markdown implements Component {
       return longest;
     }
     return Math.min(longest, maxWidth);
+  }
+
+  private wrapLine(line: string, width: number): string[] {
+    return this.options.softWrapMarkers
+      ? wrapTextWithAnsi(line, width, { softWrapMarkers: true })
+      : wrapTextWithAnsi(line, width);
   }
 
   /**

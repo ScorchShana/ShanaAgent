@@ -6,9 +6,11 @@ import { graphemes, sanitizeDisplayText } from "../store.js";
 
 export { cellWidth } from "../store.js";
 
-export function wrapDisplay(text: string, width?: number): string[] {
+export function wrapDisplay(text: string, width?: number, softWrapMarkers = false): string[] {
   if (!width || width < 1) return [text];
-  return wrapTextWithAnsi(text, width);
+  return softWrapMarkers
+    ? wrapTextWithAnsi(text, width, { softWrapMarkers: true })
+    : wrapTextWithAnsi(text, width);
 }
 export function diffDisplayRows(
   before: string,
@@ -62,7 +64,9 @@ export function diffViewRows(
 ): { rows: { text: string; color: string }[]; folded: boolean } {
   const display = diffDisplayRows(before, after, foldLines, foldChars, expanded);
   return {
-    rows: display.rows.flatMap((row) => wrapDisplay(row.text, width).map((text) => ({ ...row, text }))),
+    rows: display.rows.flatMap((row) =>
+      wrapDisplay(row.text, width, true).map((text) => ({ ...row, text })),
+    ),
     folded: display.folded,
   };
 }
@@ -118,11 +122,11 @@ export class HistoricalDiff implements Component {
   render(width: number) {
     this.width = width;
     const rows = !this.available
-      ? wrapDisplay("Diff unavailable", width)
+      ? wrapDisplay("Diff unavailable", width, true)
       : [
-          ...this.rows.flatMap((row) => wrapDisplay(styleDiffRow(row), width)),
+          ...this.rows.flatMap((row) => wrapDisplay(styleDiffRow(row), width, true)),
           ...(this.folded || this.expanded
-            ? wrapDisplay(theme.dim(this.expanded ? "点击折叠 Diff" : "点击展开全部 Diff"), width)
+            ? wrapDisplay(theme.dim(this.expanded ? "点击折叠 Diff" : "点击展开全部 Diff"), width, true)
             : []),
         ];
     this.height = rows.length;

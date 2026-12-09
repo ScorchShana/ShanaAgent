@@ -211,7 +211,7 @@ export class ToolExecution implements Component {
         if (this.previewPrompt) lines.push(theme.dim(this.previewPrompt));
       } else lines.push(this.preview?.status === "unavailable" ? "预览不可用" : "预览加载中");
     }
-    const rows = lines.flatMap((line) => wrapDisplay(line, width));
+    const rows = lines.flatMap((line) => wrapDisplay(line, width, true));
     this.previewHeight = rows.length;
     return rows;
   }
@@ -231,6 +231,7 @@ export class ToolExecution implements Component {
         .replace(/^> /, "\x1b[90m>\x1b[39m ")
         .replace(this.item.call?.name ?? "", (name) => `\x1b[1m${name}\x1b[22m`),
       width,
+      true,
     );
     const args = this.item.call?.parse.status === "parsed" ? this.item.call.parse.arguments : undefined;
     if (this.item.call?.name !== "bash" || !args) return title;
@@ -238,7 +239,7 @@ export class ToolExecution implements Component {
     return [
       ...title,
       ...(this.expanded
-        ? command.split("\n").flatMap((line) => wrapDisplay(line, this.bodyWidth(width)))
+        ? command.split("\n").flatMap((line) => wrapDisplay(line, this.bodyWidth(width), true))
         : [truncateToWidth(this.commandPreview, this.bodyWidth(width))]
       ).map((row) => row),
       ...this.liveOutputRows(width),
@@ -258,13 +259,13 @@ export class ToolExecution implements Component {
   private toolRows(width: number): string[] {
     const title: string[] = [];
     if (this.item.call && this.item.call.parse.status !== "parsed")
-      return wrapDisplay("参数解析失败", this.bodyWidth(width)).map((row) => this.rail(row, width));
+      return wrapDisplay("参数解析失败", this.bodyWidth(width), true).map((row) => this.rail(row, width));
     if (this.item.syntheticUnknown) {
       if (!this.expanded) return title;
       return [
         ...title,
         "",
-        ...wrapDisplay(MISSING_TOOL_RESULT_TEXT, this.bodyWidth(width)).map((row) =>
+        ...wrapDisplay(MISSING_TOOL_RESULT_TEXT, this.bodyWidth(width), true).map((row) =>
           this.rail(theme.warning(row), width),
         ),
         this.rail(theme.muted("结果缺失（进程中断），上下文按未知处理"), width),

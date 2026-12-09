@@ -9,6 +9,7 @@ import { Box } from "../../../src/tui/framework/components/box.ts";
 import { Editor } from "../../../src/tui/framework/components/editor.ts";
 import { HStack } from "../../../src/tui/framework/components/h-stack.ts";
 import { Image } from "../../../src/tui/framework/components/image.ts";
+import { Markdown } from "../../../src/tui/framework/components/markdown.ts";
 import { MouseRegion } from "../../../src/tui/framework/components/mouse-region.ts";
 import { ScrollView } from "../../../src/tui/framework/components/scroll-view.ts";
 import { SelectList } from "../../../src/tui/framework/components/select-list.ts";
@@ -25,7 +26,7 @@ import {
 import { CURSOR_MARKER, renderFakeCursor, type TuiMouseEvent } from "../../../src/tui/framework/tui.ts";
 import { TuiAltScreen } from "../../../src/tui/framework/tui-alt-screen.ts";
 import { stripTerminalSequences, visibleWidth } from "../../../src/tui/framework/utils.ts";
-import { defaultEditorTheme } from "./test-themes.ts";
+import { defaultEditorTheme, defaultMarkdownTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
@@ -1603,6 +1604,90 @@ describe("TuiAltScreen", () => {
 		assert.ok(terminal.getViewport().some((line) => line.includes("Copied!")));
 
 		tui.stop();
+	});
+
+	it("joins soft-wrapped transcript rows and keeps hard newlines when copied", async () => {
+		const terminal = new RecordingTerminal(20, 4);
+		const copied: string[] = [];
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copySelection: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		const content = new Text(
+			"alpha beta gamma delta\n中文汉字测试段落内容中文汉字测试段落内容",
+			0,
+			0,
+			undefined,
+			{ softWrapMarkers: true },
+		);
+		tui.setLayoutRoot(new ScrollView(content, { follow: "end", primary: true }));
+		tui.start();
+		await terminal.waitForRender();
+		assert.ok(
+			terminal.events.every((event) => event.type !== "write" || !event.data.includes("\x1b_shana:")),
+			"soft-wrap markers must not reach terminal output",
+		);
+
+		terminal.sendInput("\x1b[<0;1;1M");
+		terminal.sendInput("\x1b[<32;20;4M");
+		terminal.sendInput("\x1b[<0;20;4m");
+		await terminal.waitForRender();
+
+		assert.deepStrictEqual(copied, ["alpha beta gamma delta\n中文汉字测试段落内容中文汉字测试段落内容"]);
+		tui.stop();
+	});
+
+	it("joins soft-wrapped Markdown paragraphs and list continuations when copied", async () => {
+		const paragraphTerminal = new RecordingTerminal(20, 3);
+		const paragraphCopied: string[] = [];
+		const paragraphTui = new TuiAltScreen(paragraphTerminal, undefined, undefined, {
+			copySelection: async (text) => {
+				paragraphCopied.push(text);
+				return true;
+			},
+		});
+		const paragraph = new Markdown(
+			"alpha beta gamma delta epsilon zeta eta theta",
+			0,
+			0,
+			defaultMarkdownTheme,
+			undefined,
+			{ softWrapMarkers: true },
+		);
+		paragraphTui.setLayoutRoot(new ScrollView(paragraph, { follow: "end", primary: true }));
+		paragraphTui.start();
+		await paragraphTerminal.waitForRender();
+
+		paragraphTerminal.sendInput("\x1b[<0;1;1M");
+		paragraphTerminal.sendInput("\x1b[<32;20;3M");
+		paragraphTerminal.sendInput("\x1b[<0;20;3m");
+		await paragraphTerminal.waitForRender();
+		assert.deepStrictEqual(paragraphCopied, ["alpha beta gamma delta epsilon zeta eta theta"]);
+		paragraphTui.stop();
+
+		const listTerminal = new RecordingTerminal(20, 2);
+		const listCopied: string[] = [];
+		const listTui = new TuiAltScreen(listTerminal, undefined, undefined, {
+			copySelection: async (text) => {
+				listCopied.push(text);
+				return true;
+			},
+		});
+		const list = new Markdown("- alpha beta gamma delta epsilon zeta", 0, 0, defaultMarkdownTheme, undefined, {
+			softWrapMarkers: true,
+		});
+		listTui.setLayoutRoot(new ScrollView(list, { follow: "end", primary: true }));
+		listTui.start();
+		await listTerminal.waitForRender();
+
+		listTerminal.sendInput("\x1b[<0;1;1M");
+		listTerminal.sendInput("\x1b[<32;20;2M");
+		listTerminal.sendInput("\x1b[<0;20;2m");
+		await listTerminal.waitForRender();
+		assert.deepStrictEqual(listCopied, ["- alpha beta gamma delta epsilon zeta"]);
+		listTui.stop();
 	});
 
 	it("flashes an error when the injected copySelection handler fails", async () => {

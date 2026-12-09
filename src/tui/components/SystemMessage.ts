@@ -5,7 +5,7 @@ import { wrapDisplay } from "./DiffView.js";
 const displayWidth = (text: string) => graphemes(text).reduce((sum, char) => sum + cellWidth(char), 0);
 export class SystemMessage implements Component {
   private item: ConversationItem;
-  private text = new Text("", 0, 0);
+  private text = new Text("", 0, 0, undefined, { softWrapMarkers: true });
   constructor(
     item: ConversationItem,
     private store?: TuiStore,
@@ -31,7 +31,7 @@ export class SystemMessage implements Component {
         lines.push(
           ...wrapped
             .split("\n")
-            .flatMap((line) => wrapDisplay(line, width))
+            .flatMap((line) => wrapDisplay(line, width, true))
             .map((line) => theme.muted(line)),
         );
         lines.push(theme.muted("Click to collapse the chat summary"));

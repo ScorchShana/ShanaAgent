@@ -22,8 +22,8 @@ export class AssistantMessage implements Component {
     md: MarkdownTheme,
   ) {
     this.item = item;
-    this.content = new Markdown("", 0, 0, md);
-    this.thinking = new Markdown("", 0, 0, md);
+    this.content = new Markdown("", 0, 0, md, undefined, { softWrapMarkers: true });
+    this.thinking = new Markdown("", 0, 0, md, undefined, { softWrapMarkers: true });
     const thoughts: Component = {
       render: (width) => {
         if (!this.item.thinking) return [];

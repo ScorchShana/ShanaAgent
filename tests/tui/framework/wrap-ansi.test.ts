@@ -1,6 +1,13 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { visibleWidth, wrapTextWithAnsi } from "../../../src/tui/framework/utils.ts";
+import {
+	SOFT_WRAP_BREAK_MARKER,
+	SOFT_WRAP_SPACE_MARKER,
+	softWrapKind,
+	stripSoftWrapMarkers,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "../../../src/tui/framework/utils.ts";
 
 describe("wrapTextWithAnsi", () => {
 	describe("underline styling", () => {
@@ -243,6 +250,67 @@ describe("wrapTextWithAnsi", () => {
 				assert.strictEqual(wrapped[i].endsWith("\x1b[0m"), false);
 			}
 		});
+	});
+});
+
+describe("soft wrap markers", () => {
+	const options = { softWrapMarkers: true };
+
+	it("stays off unless requested", () => {
+		for (const line of wrapTextWithAnsi("hello world abcdefghij", 5)) {
+			assert.ok(!line.includes("\x1b_shana:"), JSON.stringify(line));
+		}
+	});
+
+	it("marks a dropped space at word breaks", () => {
+		assert.deepStrictEqual(wrapTextWithAnsi("hello world", 5, options), [
+			`hello${SOFT_WRAP_SPACE_MARKER}`,
+			"world",
+		]);
+		assert.deepStrictEqual(wrapTextWithAnsi("aa   bb", 3, options), [
+			`aa${SOFT_WRAP_SPACE_MARKER}`,
+			"bb",
+		]);
+	});
+
+	it("marks mid-token breaks and leaves the final line unmarked", () => {
+		assert.deepStrictEqual(wrapTextWithAnsi("abcdefghij", 4, options), [
+			`abcd${SOFT_WRAP_BREAK_MARKER}`,
+			`efgh${SOFT_WRAP_BREAK_MARKER}`,
+			"ij",
+		]);
+	});
+
+	it("places the marker after the line-end reset", () => {
+		assert.deepStrictEqual(wrapTextWithAnsi("aaaa \x1b[1mbold\x1b[22m next word", 9, options), [
+			`aaaa \x1b[1mbold\x1b[22m${SOFT_WRAP_SPACE_MARKER}`,
+			"next word",
+		]);
+	});
+
+	it("keeps markers zero-width for CJK and narrow widths", () => {
+		const lines = wrapTextWithAnsi("中文汉字测试段落内容中文汉字测试段落内容中文汉字测试段落内容", 40, options);
+		assert.strictEqual(lines.length, 2);
+		assert.strictEqual(softWrapKind(lines[0]!), "none");
+		assert.strictEqual(softWrapKind(lines[1]!), null);
+		for (const line of lines) assert.ok(visibleWidth(line) <= 40);
+		const plain = wrapTextWithAnsi("中文", 1);
+		const marked = wrapTextWithAnsi("中文", 1, options);
+		assert.strictEqual(marked.length, plain.length);
+		marked.forEach((line, index) => assert.strictEqual(visibleWidth(line), visibleWidth(plain[index]!)));
+	});
+
+	it("detects only markers that end the row", () => {
+		assert.strictEqual(softWrapKind(`text${SOFT_WRAP_SPACE_MARKER}`), "space");
+		assert.strictEqual(softWrapKind(`text${SOFT_WRAP_SPACE_MARKER}   \x1b[39m`), "space");
+		assert.strictEqual(softWrapKind(`text${SOFT_WRAP_BREAK_MARKER}`), "none");
+		assert.strictEqual(softWrapKind(`text${SOFT_WRAP_BREAK_MARKER} │ cell`), null);
+		assert.strictEqual(softWrapKind("plain row"), null);
+		assert.strictEqual(
+			stripSoftWrapMarkers(`a${SOFT_WRAP_SPACE_MARKER}b${SOFT_WRAP_BREAK_MARKER}c`),
+			"abc",
+		);
+		assert.strictEqual(stripSoftWrapMarkers("plain row"), "plain row");
 	});
 });
 

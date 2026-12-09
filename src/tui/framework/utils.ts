@@ -953,10 +953,21 @@ export function flattenLines(lines: readonly string[]): void {
 	for (const line of lines) Number(line);
 }
 
-export function wrapTextWithAnsi(text: string, width: number): string[] {
+export interface SoftWrapOptions {
+	/** Append zero-width break markers to visual rows so copies can rejoin paragraphs (default false). */
+	softWrapMarkers?: boolean;
+}
+
+// Zero-width APC markers at visual row ends: the only record that a break was visual, not a newline.
+export const SOFT_WRAP_SPACE_MARKER = "\x1b_shana:sw1\x07";
+export const SOFT_WRAP_BREAK_MARKER = "\x1b_shana:sw0\x07";
+
+export function wrapTextWithAnsi(text: string, width: number, options?: SoftWrapOptions): string[] {
 	if (!text) {
 		return [""];
 	}
+
+	const markers = options?.softWrapMarkers === true;
 
 	// Handle newlines by processing each line separately
 	// Track ANSI state across lines so styles carry over after literal newlines
@@ -967,7 +978,7 @@ export function wrapTextWithAnsi(text: string, width: number): string[] {
 	for (const inputLine of inputLines) {
 		// Prepend active ANSI codes from previous lines (except for first line)
 		const prefix = result.length > 0 ? tracker.getActiveCodes() : "";
-		const wrappedLines = wrapSingleLine(prefix + inputLine, width);
+		const wrappedLines = wrapSingleLine(prefix + inputLine, width, markers);
 		for (const wrappedLine of wrappedLines) {
 			result.push(wrappedLine);
 		}
@@ -978,7 +989,26 @@ export function wrapTextWithAnsi(text: string, width: number): string[] {
 	return result.length > 0 ? result : [""];
 }
 
-function wrapSingleLine(line: string, width: number): string[] {
+/** 视觉换行的断点类型，"space" 表示断点处丢弃了一个空白。 */
+export function softWrapKind(line: string): "space" | "none" | null {
+	const spaceAt = line.lastIndexOf(SOFT_WRAP_SPACE_MARKER);
+	const breakAt = line.lastIndexOf(SOFT_WRAP_BREAK_MARKER);
+	const marker =
+		spaceAt > breakAt ? SOFT_WRAP_SPACE_MARKER : breakAt >= 0 ? SOFT_WRAP_BREAK_MARKER : undefined;
+	if (marker === undefined) return null;
+	// Styled rows end with padding and resets after the marker; real content means this was not a row break
+	// (e.g. a table cell followed by its border).
+	const rest = stripTerminalSequences(line.slice(Math.max(spaceAt, breakAt) + marker.length)).trim();
+	if (rest !== "") return null;
+	return marker === SOFT_WRAP_SPACE_MARKER ? "space" : "none";
+}
+
+export function stripSoftWrapMarkers(line: string): string {
+	if (!line.includes("\x1b_shana:sw")) return line;
+	return line.replaceAll(SOFT_WRAP_SPACE_MARKER, "").replaceAll(SOFT_WRAP_BREAK_MARKER, "");
+}
+
+function wrapSingleLine(line: string, width: number, markers: boolean): string[] {
 	if (!line) {
 		return [""];
 	}
@@ -1003,19 +1033,22 @@ function wrapSingleLine(line: string, width: number): string[] {
 		if (tokenVisibleLength > width && !isWhitespace) {
 			if (currentLine) {
 				// Trim before adding the reset, which would otherwise block the final trimEnd()
+				const untrimmedLength = currentLine.length;
 				currentLine = currentLine.trimEnd();
+				const droppedSpace = currentLine.length < untrimmedLength;
 				// Add specific reset for underline only (preserves background)
 				const lineEndReset = tracker.getLineEndReset();
 				if (lineEndReset) {
 					currentLine += lineEndReset;
 				}
+				if (markers) currentLine += droppedSpace ? SOFT_WRAP_SPACE_MARKER : SOFT_WRAP_BREAK_MARKER;
 				wrapped.push(currentLine);
 				currentLine = "";
 				currentVisibleLength = 0;
 			}
 
 			// Break long token - breakLongWord handles its own resets
-			const broken = breakLongWord(token, width, tracker);
+			const broken = breakLongWord(token, width, tracker, markers);
 			for (let i = 0; i < broken.length - 1; i++) {
 				wrapped.push(broken[i]!);
 			}
@@ -1030,6 +1063,7 @@ function wrapSingleLine(line: string, width: number): string[] {
 		if (totalNeeded > width && currentVisibleLength > 0) {
 			// Trim trailing whitespace, then add underline reset (not full reset, to preserve background)
 			let lineToWrap = currentLine.trimEnd();
+			const droppedSpace = isWhitespace || lineToWrap.length < currentLine.length;
 			if (isWhitespace) {
 				// The dropped space may carry codes (e.g. closing a styled word). Keep them on the wrapped line so
 				// the style ends there and is not re-opened on the next line.
@@ -1040,6 +1074,7 @@ function wrapSingleLine(line: string, width: number): string[] {
 			if (lineEndReset) {
 				lineToWrap += lineEndReset;
 			}
+			if (markers) lineToWrap += droppedSpace ? SOFT_WRAP_SPACE_MARKER : SOFT_WRAP_BREAK_MARKER;
 			wrapped.push(lineToWrap);
 			if (isWhitespace) {
 				// Don't start new line with whitespace
@@ -1087,7 +1122,7 @@ export function isPunctuationChar(char: string): boolean {
 	return PUNCTUATION_REGEX.test(char);
 }
 
-function breakLongWord(word: string, width: number, tracker: AnsiCodeTracker): string[] {
+function breakLongWord(word: string, width: number, tracker: AnsiCodeTracker, markers: boolean): string[] {
 	const lines: string[] = [];
 	let currentLine = tracker.getActiveCodes();
 	let currentWidth = 0;
@@ -1139,7 +1174,7 @@ function breakLongWord(word: string, width: number, tracker: AnsiCodeTracker): s
 			if (lineEndReset) {
 				currentLine += lineEndReset;
 			}
-			lines.push(currentLine);
+			lines.push(markers ? currentLine + SOFT_WRAP_BREAK_MARKER : currentLine);
 			currentLine = tracker.getActiveCodes();
 			currentWidth = 0;
 		}
